@@ -2,7 +2,7 @@ import http from 'node:http';
 import { ComposerError, isPlainObject } from './service.mjs';
 
 const MAX_REQUEST_BYTES = 1024 * 1024;
-const statuses = { ERR_INVALID: 400, ERR_FORBIDDEN: 403, ERR_CONTEXT_STALE: 409, ERR_UNAVAILABLE: 503, ERR_TIMEOUT: 504 };
+const statuses = { ERR_INVALID: 400, ERR_FORBIDDEN: 403, ERR_CONTEXT_STALE: 409, ERR_BUDGET: 422, ERR_UNAVAILABLE: 503, ERR_TIMEOUT: 504 };
 function respond(res, status, data) {
   const body = JSON.stringify(data);
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(body), 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });

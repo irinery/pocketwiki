@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -19,6 +20,11 @@ const ids = {
 };
 const identity = { principal_id: ids.principal, environment_id: ids.environment, thread_id: ids.thread, scopes: ['context.read'] };
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
+function independentCanonicalJSON(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(independentCanonicalJSON).join(',')}]`;
+  return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${independentCanonicalJSON(value[key])}`).join(',')}}`;
+}
 
 async function startHost(t, service) {
   const { LocalCredentialHost } = await import('../../../src/harness/local-host.mjs');
@@ -44,9 +50,9 @@ async function startHost(t, service) {
   return {
     gateway,
     local: (operation, input) => gateway.callLocal({ bearer, thread_id: ids.thread, operation, input }),
-    prepare: async (input) => {
-      const command = { protocol_major: 1, command_id: ids.command, environment_id: ids.environment, expected_revision: 0, operation: 'composer.prepare', input };
-      accepted = { receipt_id: '77777777-7777-4777-8777-777777777777', command_id: ids.command, principal_id: ids.principal, environment_id: ids.environment, thread_id: ids.thread, operation: command.operation, command_sha256: hash(Buffer.from(canonicalJSON(command))), state: 'accepted' };
+    prepare: async (input, commandID = ids.command) => {
+      const command = { protocol_major: 1, command_id: commandID, environment_id: ids.environment, expected_revision: 0, operation: 'composer.prepare', input };
+      accepted = { receipt_id: '77777777-7777-4777-8777-777777777777', command_id: commandID, principal_id: ids.principal, environment_id: ids.environment, thread_id: ids.thread, operation: command.operation, command_sha256: hash(Buffer.from(canonicalJSON(command))), state: 'accepted' };
       return post('execute', { command });
     },
     resolve: (prepared) => post('resolve', { input: { prepared_id: prepared.prepared_id, manifest_sha256: prepared.manifest_sha256 } })
@@ -91,11 +97,53 @@ test('Composer wiki snapshot port prepara página e citação sem leitura por pa
   assert.deepEqual(Buffer.from(context.segments[1].content_base64, 'base64'), quote);
   assert.equal(context.manifest[1].relative_path, relativePath);
   assert.equal(context.manifest[1].sha256, hash(quote));
+  const manifestData = { environment_id: ids.environment, thread_id: ids.thread, principal_id: ids.principal, text, manifest: [pageReference, quoteReference] };
+  assert.equal(prepared.manifest_sha256, hash(Buffer.from(independentCanonicalJSON(manifestData), 'utf8')));
   snapshot.files[0].content = 'substituted wiki page';
   await assert.rejects(service.prepare(identity, { thread_id: ids.thread, draft_id: ids.draft, text, references: [pageReference, quoteReference], context_budget_bytes: 65536 }), (error) => error instanceof ComposerError && error.code === 'ERR_CONTEXT_STALE');
   const savedQuote = await service.readQuote(identity, quoteReference.reference_id);
   assert.equal(savedQuote.source_available, false);
   assert.deepEqual(Buffer.from(savedQuote.content_base64, 'base64'), quote);
+});
+
+test('host Node subprocess prepara snapshot pré-carregado sem expor bearer nem abrir paths', { timeout: 90_000 }, async (t) => {
+  const swiftOutputDir = mkdtempSync(path.join(os.tmpdir(), 'pocketwiki-composer-swift-snapshot-'));
+  const swiftBinary = path.join(swiftOutputDir, 'composer-wiki-source-test');
+  execFileSync('swiftc', [
+    'Sources/PocketWikiMac/Services/Harness/Composer/ComposerDraftStore.swift',
+    'Sources/PocketWikiMac/Services/Harness/Composer/ComposerWikiSourceSnapshot.swift',
+    'Tests/Harness/composer/swift-wiki-source-test.swift',
+    '-o', swiftBinary
+  ], { timeout: 60_000, stdio: 'pipe' });
+  const snapshot = JSON.parse(execFileSync(swiftBinary, [], { encoding: 'utf8', timeout: 15_000 }));
+  const relativePath = snapshot.files[0].path;
+  const page = Buffer.from(snapshot.files[0].content, 'utf8');
+  const marker = Buffer.from('citação exata', 'utf8');
+  const startByte = page.indexOf(marker);
+  assert.notEqual(startByte, -1);
+  const quote = page.subarray(startByte, startByte + marker.byteLength);
+  const child = spawn(process.execPath, ['Tests/Harness/composer/wiki-host-worker.mjs'], { stdio: ['pipe', 'pipe', 'pipe'] });
+  t.after(() => { if (child.exitCode === null) child.kill('SIGTERM'); });
+  let output = '';
+  let errors = '';
+  child.stdout.on('data', (chunk) => { output += chunk; });
+  child.stderr.on('data', (chunk) => { errors += chunk; });
+  const exited = new Promise((resolve, reject) => {
+    child.once('error', reject);
+    child.once('close', (code) => code === 0 ? resolve() : reject(new Error(errors || `host worker exit ${code}`)));
+  });
+  child.stdin.end(JSON.stringify({ snapshot, relativePath, startByte, endByte: startByte + marker.byteLength }));
+  const timeout = setTimeout(() => child.kill('SIGTERM'), 30_000);
+  try { await exited; } finally { clearTimeout(timeout); }
+  const result = JSON.parse(output);
+  assert.equal(result.execute_status, 200);
+  assert.equal(result.resolve_status, 200);
+  assert.equal(result.included_bytes, Buffer.byteLength('Conferir fonte e citação.') + page.byteLength + quote.byteLength);
+  assert.deepEqual(result.source_paths, [relativePath, relativePath]);
+  assert.deepEqual(result.source_hashes, [hash(page), hash(quote)]);
+  assert.deepEqual(result.segment_hashes, [hash(page), hash(quote)]);
+  assert.deepEqual(result.segment_sizes, [page.byteLength, quote.byteLength]);
+  assert.equal(Object.hasOwn(result, 'bearer'), false);
 });
 
 test('Composer snapshot adapter mantém staging local de anexos', async (t) => {
@@ -114,6 +162,44 @@ test('Composer snapshot adapter mantém staging local de anexos', async (t) => {
   assert.equal(resolvedResponse.status, 200);
   const context = (await resolvedResponse.json()).context;
   assert.deepEqual(Buffer.from(context.segments[0].content_base64, 'base64'), bytes);
+});
+
+test('SERVICE-0005 01-03: UTF-8 no budget exato e acima preserva o draft persistido', async (t) => {
+  const wikiSource = createComposerWikiSource({ snapshotFor: async () => { throw new Error('staged attachments must not call wiki snapshot'); } });
+  const dataDir = mkdtempSync(path.join(os.tmpdir(), 'pocketwiki-composer-utf8-budget-'));
+  const service = new ComposerService({ dataDir, wikiSource });
+  const http = await startHost(t, service);
+  const atBudget = `${'é'.repeat(511)}a`;
+  const exactBytes = Buffer.from(atBudget, 'utf8');
+  assert.equal(exactBytes.byteLength, 1023);
+  const exactStage = await http.local('composer.stage', { thread_id: ids.thread, filename: 'exato.txt', mime: 'text/plain', content_base64: exactBytes.toString('base64') });
+  const text = 'Q';
+  await http.local('composer.draft.save', { draft: { draft_id: ids.draft, thread_id: ids.thread, text, references: [exactStage.reference], revision: 0 } });
+  const preparedResponse = await http.prepare({ thread_id: ids.thread, draft_id: ids.draft, text, references: [exactStage.reference], context_budget_bytes: 1024 });
+  assert.equal(preparedResponse.status, 200);
+  const prepared = (await preparedResponse.json()).result;
+  const resolvedResponse = await http.resolve(prepared);
+  assert.equal(resolvedResponse.status, 200);
+  const context = (await resolvedResponse.json()).context;
+  const exactSegment = Buffer.from(context.segments[0].content_base64, 'base64');
+  assert.equal(prepared.included_bytes, 1024);
+  assert.deepEqual(exactSegment, exactBytes);
+  assert.equal(exactSegment.toString('utf8'), atBudget);
+
+  const aboveBytes = Buffer.from(`${atBudget}é`, 'utf8');
+  assert.equal(aboveBytes.byteLength, 1025);
+  const aboveStage = await http.local('composer.stage', { thread_id: ids.thread, filename: 'acima.txt', mime: 'text/plain', content_base64: aboveBytes.toString('base64') });
+  const aboveDraftID = '55555555-5555-4555-8555-555555555557';
+  const aboveCommandID = '66666666-6666-4666-8666-666666666663';
+  const draft = { draft_id: aboveDraftID, thread_id: ids.thread, text, references: [aboveStage.reference], revision: 0 };
+  await http.local('composer.draft.save', { draft });
+  const before = new ComposerService({ dataDir, wikiSource }).getDraft(identity, aboveDraftID);
+  const rejected = await http.prepare({ thread_id: ids.thread, draft_id: aboveDraftID, text, references: [aboveStage.reference], context_budget_bytes: 1024 }, aboveCommandID);
+  assert.equal(rejected.status, 422);
+  assert.equal((await rejected.json()).code, 'ERR_BUDGET');
+  const after = new ComposerService({ dataDir, wikiSource }).getDraft(identity, aboveDraftID);
+  assert.deepEqual(after, before);
+  assert.deepEqual(after.references, [aboveStage.reference]);
 });
 
 test('Composer wiki snapshot port falha fechado sem marcador de cache do host', async () => {
