@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { fstatSync } from 'node:fs';
 import { validateAgainst, validateOperationInput } from '../contracts/validate.mjs';
-import { UUID, canonicalJSON, digest, fail, isPlainObject } from './service.mjs';
+import { UUID, MIME_LIMITS, ComposerError, canonicalJSON, digest, fail, isPlainObject, ownerKey, validateAuth, validateString } from './service.mjs';
 
 const AUDIENCE = 'pocketwiki.context.v1';
 const boundPolicies = new WeakMap();
@@ -9,6 +9,7 @@ const boundPolicies = new WeakMap();
 // Grants are installed by the trusted host, never supplied in a request.
 export class ComposerPolicy {
   #grants;
+  #objects = new WeakMap();
   constructor(grants) {
     if (!Array.isArray(grants)) throw new TypeError('Explicit grants are required');
     this.#grants = grants.map((grant) => {
@@ -18,6 +19,58 @@ export class ComposerPolicy {
   }
   #grant(auth) { return this.#grants.find((grant) => grant.principal_id === auth.principal_id && grant.environment_id === auth.environment_id && grant.thread_id === auth.thread_id); }
   authorize(auth) { if (!this.#grant(auth)) fail('ERR_FORBIDDEN', 'Thread não concedida.'); }
+  // Only a trusted host can pass a previously selected, open FileHandle here.
+  // The returned object is an in-process capability, never a wire identifier.
+  grantObject(auth, { handle, filename, mime, max_bytes } = {}) {
+    validateAuth(auth);
+    this.authorize(auth);
+    if (!handle || typeof handle !== 'object' || typeof handle.read !== 'function' || typeof handle.stat !== 'function' || !Number.isInteger(handle.fd) || handle.fd < 0) fail('ERR_FORBIDDEN', 'Descritor concedido indisponível.');
+    validateString(filename, 1, 255, 'Nome do arquivo');
+    if (filename === '.' || filename === '..' || /[\\/\u0000-\u001f\u007f]/.test(filename) || path.basename(filename) !== filename) fail('ERR_INVALID', 'O nome precisa ser um basename simples.');
+    if (!Object.hasOwn(MIME_LIMITS, mime) || !Number.isSafeInteger(max_bytes) || max_bytes < 0 || max_bytes > MIME_LIMITS[mime]) fail('ERR_INVALID', 'Limite ou MIME inválido.');
+    let stat;
+    try { stat = fstatSync(handle.fd, { bigint: true }); } catch { fail('ERR_FORBIDDEN', 'Descritor concedido indisponível.'); }
+    if (!stat.isFile() || stat.size > BigInt(max_bytes)) fail('ERR_FORBIDDEN', 'Objeto fora da concessão.');
+    const token = Object.freeze(Object.create(null));
+    this.#objects.set(token, { owner: ownerKey(auth), handle, fd: handle.fd, dev: stat.dev, ino: stat.ino, filename, mime, max_bytes });
+    return token;
+  }
+  revokeObject(token) { if (token && typeof token === 'object') this.#objects.delete(token); }
+  async captureObject(auth, token) {
+    validateAuth(auth);
+    this.authorize(auth);
+    const grant = token && typeof token === 'object' ? this.#objects.get(token) : null;
+    if (!grant || grant.owner !== ownerKey(auth)) fail('ERR_FORBIDDEN', 'Objeto não concedido.');
+    const check = () => {
+      validateAuth(auth);
+      this.authorize(auth);
+      if (this.#objects.get(token) !== grant || grant.owner !== ownerKey(auth) || grant.handle.fd !== grant.fd) fail('ERR_FORBIDDEN', 'Concessão de objeto indisponível.');
+    };
+    let before, after, bytes;
+    try {
+      check();
+      before = await grant.handle.stat({ bigint: true });
+      check();
+      if (!before.isFile() || before.dev !== grant.dev || before.ino !== grant.ino || before.size > BigInt(grant.max_bytes)) fail('ERR_CONTEXT_STALE', 'Objeto concedido mudou.');
+      const buffer = Buffer.alloc(Number(before.size));
+      let offset = 0;
+      while (offset < buffer.length) {
+        const { bytesRead } = await grant.handle.read(buffer, offset, buffer.length - offset, offset);
+        check();
+        if (!Number.isSafeInteger(bytesRead) || bytesRead < 0 || bytesRead > buffer.length - offset) fail('ERR_CONTEXT_STALE', 'Leitura inválida do objeto.');
+        if (bytesRead === 0) break;
+        offset += bytesRead;
+      }
+      after = await grant.handle.stat({ bigint: true });
+      check();
+      if (grant.handle.fd !== grant.fd || !after.isFile() || after.dev !== before.dev || after.ino !== before.ino || after.size !== before.size || after.mtimeNs !== before.mtimeNs || after.ctimeNs !== before.ctimeNs || offset !== Number(after.size) || offset > grant.max_bytes) fail('ERR_CONTEXT_STALE', 'Objeto concedido mudou durante a captura.');
+      bytes = buffer.subarray(0, offset);
+    } catch (error) {
+      if (error instanceof ComposerError) throw error;
+      fail('ERR_CONTEXT_STALE', 'Não foi possível capturar o objeto concedido.');
+    }
+    return { filename: grant.filename, mime: grant.mime, bytes };
+  }
   rootHandle(auth, root) {
     this.authorize(auth);
     const grant = this.#grant(auth).roots.find((item) => item.path === root);
@@ -78,6 +131,14 @@ export class ComposerGateway {
   async previewFile({ bearer, thread_id, root, relative_path, kind }) {
     const identity = this.#authenticate(bearer, thread_id);
     return this.#service.previewFile(identity, { root, relative_path, kind });
+  }
+  // Private host port: grant is an in-process capability, never JSON input.
+  async stageGranted({ bearer, thread_id, grant }) {
+    const identity = this.#authenticate(bearer, thread_id);
+    const captured = await this.#policy.captureObject(identity, grant);
+    const content_base64 = captured.bytes.toString('base64');
+    const staged = await this.#service.stage(identity, { thread_id, filename: captured.filename, mime: captured.mime, content_base64 });
+    return { reference: staged.reference, preview: { mime: captured.mime, content_base64, trust: 'untrusted_content' } };
   }
   async previewQuote({ bearer, thread_id, root, relative_path, start_byte, end_byte }) {
     const identity = this.#authenticate(bearer, thread_id);
