@@ -29,11 +29,19 @@ export class ComposerPreparationService extends ComposerService {
       } else {
         let resolved;
         try {
-          if (this.state.sources.some((item) => item.owner === key && item.reference_id === reference.reference_id) && reference.relative_path) {
-            const root = this.state.sources.find((item) => item.owner === key && item.reference_id === reference.reference_id).root;
-            const approvedRoot = this.authorizeRoot(auth, root);
+          const source = this.state.sources.find((item) => item.owner === key && item.reference_id === reference.reference_id);
+          if (source?.host_snapshot && reference.relative_path) {
+            const resolved = await this._readHostWiki(auth, reference.relative_path);
+            bytes = Buffer.from(resolved.bytes);
+            mime = resolved.mime;
+            if (source.source_sha256 !== undefined) {
+              if (digest(bytes) !== source.source_sha256) fail('ERR_CONTEXT_STALE', 'A origem da citação mudou.');
+              bytes = bytes.subarray(source.start_byte, source.end_byte);
+              mime = 'text/plain';
+            }
+          } else if (source && reference.relative_path) {
+            const approvedRoot = this.authorizeRoot(auth, source.root);
             bytes = await readAuthorizedFile(approvedRoot, reference.relative_path, this.secureReaderPath);
-            const source = this.state.sources.find((item) => item.owner === key && item.reference_id === reference.reference_id);
             if (source.source_sha256 !== undefined) {
               if (digest(bytes) !== source.source_sha256) fail('ERR_CONTEXT_STALE', 'A origem da citação mudou.');
               bytes = bytes.subarray(source.start_byte, source.end_byte);

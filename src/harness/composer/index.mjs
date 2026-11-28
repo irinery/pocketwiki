@@ -75,3 +75,4 @@ for (const method of methods) {
   });
 }
 export { ComposerError, canonicalJSON, readAuthorizedFile } from './service.mjs';
+export { createComposerWikiSource } from './wiki-source.mjs';

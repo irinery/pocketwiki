@@ -77,13 +77,15 @@ function cleanState(value) {
 }
 
 export class ComposerService {
-  constructor({ dataDir, now = Date.now, id = randomUUID, sourceResolver = null, rootHandleFor = () => null, secureReaderPath = null } = {}) {
+  constructor({ dataDir, now = Date.now, id = randomUUID, sourceResolver = null, wikiSource = null, rootHandleFor = () => null, secureReaderPath = null } = {}) {
     if (typeof dataDir !== 'string' || !dataDir) fail('ERR_INVALID', 'dataDir obrigatório.');
     this.dataDir = path.resolve(dataDir);
     this.statePath = path.join(this.dataDir, 'composer-state-v1.json');
     this.now = now;
     this.id = id;
     this.sourceResolver = sourceResolver;
+    if (wikiSource !== null && typeof wikiSource?.readFile !== 'function') fail('ERR_INVALID', 'wikiSource inválido.');
+    this.wikiSource = wikiSource;
     this.rootHandleFor = rootHandleFor;
     this.secureReaderPath = secureReaderPath;
     this.sourceLocations = new Map();
@@ -273,12 +275,19 @@ export class ComposerService {
     validateAuth(auth);
     validateString(relative_path, 1, 4096, 'Caminho relativo');
     if (!['file', 'wiki', 'quote'].includes(kind) || path.isAbsolute(relative_path) || relative_path.includes('\0')) fail('ERR_INVALID', 'Fonte de arquivo inválida.');
-    const approvedRoot = this.authorizeRoot(auth, root);
-    const bytes = await readAuthorizedFile(approvedRoot, relative_path, this.secureReaderPath);
+    const fromHostSnapshot = kind === 'wiki' && this.wikiSource !== null;
+    const approvedRoot = fromHostSnapshot ? null : this.authorizeRoot(auth, root);
+    const resolved = fromHostSnapshot
+      ? await this._readHostWiki(auth, relative_path)
+      : { bytes: await readAuthorizedFile(approvedRoot, relative_path, this.secureReaderPath), mime: kind === 'image' ? 'image/png' : 'text/plain' };
+    const bytes = Buffer.from(resolved.bytes);
     const text = bytes.toString('utf8');
     if (!Buffer.from(text, 'utf8').equals(bytes)) fail('ERR_UNSUPPORTED', 'A fonte não é UTF-8 válido.');
-    const reference = { reference_id: this.id(), kind, relative_path: path.posix.normalize(relative_path.split(path.sep).join('/')), sha256: digest(bytes), size_bytes: bytes.byteLength, trust: 'untrusted_content' };
-    this.state.sources.push({ owner: ownerKey(auth), reference_id: reference.reference_id, root: path.resolve(root), expires_at_ms: this.now() + DRAFT_TTL_MS });
+    if (!Object.hasOwn(MIME_LIMITS, resolved.mime) || bytes.byteLength > MIME_LIMITS[resolved.mime]) fail('ERR_UNSUPPORTED', 'MIME ou tamanho não permitido para esta fonte.');
+    const canonicalPath = path.posix.normalize(relative_path.split(path.sep).join('/'));
+    if (resolved.relative_path !== undefined && resolved.relative_path !== canonicalPath) fail('ERR_CONTEXT_STALE', 'A origem da página mudou.');
+    const reference = { reference_id: this.id(), kind, relative_path: canonicalPath, sha256: digest(bytes), size_bytes: bytes.byteLength, trust: 'untrusted_content' };
+    this.state.sources.push({ owner: ownerKey(auth), reference_id: reference.reference_id, root: fromHostSnapshot ? '@host-wiki-snapshot' : path.resolve(root), ...(fromHostSnapshot ? { host_snapshot: true } : {}), expires_at_ms: this.now() + DRAFT_TTL_MS });
     this._persist();
     return { reference };
   }
@@ -289,14 +298,19 @@ export class ComposerService {
     const { root, relative_path, start_byte, end_byte } = input;
     validateString(relative_path, 1, 4096, 'Caminho relativo');
     if (path.isAbsolute(relative_path) || relative_path.includes('\0') || !Number.isSafeInteger(start_byte) || !Number.isSafeInteger(end_byte) || start_byte < 0 || end_byte <= start_byte) fail('ERR_INVALID', 'Intervalo de citação inválido.');
-    const approvedRoot = this.authorizeRoot(auth, root);
-    const source = await readAuthorizedFile(approvedRoot, relative_path, this.secureReaderPath);
+    const fromHostSnapshot = this.wikiSource !== null;
+    const approvedRoot = fromHostSnapshot ? null : this.authorizeRoot(auth, root);
+    const resolved = fromHostSnapshot
+      ? await this._readHostWiki(auth, relative_path)
+      : { bytes: await readAuthorizedFile(approvedRoot, relative_path, this.secureReaderPath), mime: 'text/plain' };
+    const source = Buffer.from(resolved.bytes);
     if (end_byte > source.length || !Buffer.from(source.toString('utf8'), 'utf8').equals(source)) fail('ERR_INVALID', 'Origem ou intervalo inválido.');
+    if (!Object.hasOwn(MIME_LIMITS, resolved.mime) || !resolved.mime.startsWith('text/') || source.byteLength > MIME_LIMITS[resolved.mime]) fail('ERR_UNSUPPORTED', 'MIME ou tamanho não permitido para esta citação.');
     const quote = source.subarray(start_byte, end_byte);
     if (quote.length > MIME_LIMITS['text/plain']) fail('ERR_INVALID', 'Citação excede 1 MiB.');
     if (!Buffer.from(quote.toString('utf8'), 'utf8').equals(quote)) fail('ERR_INVALID', 'Intervalo divide caractere UTF-8.');
     const reference = { reference_id: this.id(), kind: 'quote', relative_path: path.posix.normalize(relative_path.split(path.sep).join('/')), sha256: digest(quote), size_bytes: quote.length, trust: 'untrusted_content' };
-    this.state.sources.push({ owner: ownerKey(auth), reference_id: reference.reference_id, root: path.resolve(root), relative_path: reference.relative_path, source_sha256: digest(source), start_byte, end_byte, quote_base64: quote.toString('base64'), expires_at_ms: this.now() + DRAFT_TTL_MS });
+    this.state.sources.push({ owner: ownerKey(auth), reference_id: reference.reference_id, root: fromHostSnapshot ? '@host-wiki-snapshot' : path.resolve(root), ...(fromHostSnapshot ? { host_snapshot: true } : {}), relative_path: reference.relative_path, source_sha256: digest(source), start_byte, end_byte, quote_base64: quote.toString('base64'), expires_at_ms: this.now() + DRAFT_TTL_MS });
     this._persist();
     return { reference };
   }
@@ -307,10 +321,11 @@ export class ComposerService {
     this._collectExpired();
     const source = this.state.sources.find((item) => item.owner === ownerKey(auth) && item.reference_id === referenceID && item.quote_base64 !== undefined);
     if (!source) fail('ERR_CONTEXT_STALE', 'Citação indisponível.');
-    const approvedRoot = this.authorizeRoot(auth, source.root);
     let sourceAvailable = false;
     try {
-      const bytes = await readAuthorizedFile(approvedRoot, source.relative_path, this.secureReaderPath);
+      const bytes = source.host_snapshot
+        ? Buffer.from((await this._readHostWiki(auth, source.relative_path)).bytes)
+        : await readAuthorizedFile(this.authorizeRoot(auth, source.root), source.relative_path, this.secureReaderPath);
       sourceAvailable = digest(bytes) === source.source_sha256;
     } catch (error) {
       if (!(error instanceof ComposerError) || error.code !== 'ERR_CONTEXT_STALE') throw error;
@@ -326,6 +341,20 @@ export class ComposerService {
     try { if (!fstatSync(fd).isDirectory()) fail('ERR_FORBIDDEN', 'Root inválido.'); }
     catch (error) { if (error instanceof ComposerError) throw error; fail('ERR_FORBIDDEN', 'Concessão de root indisponível.'); }
     return fd;
+  }
+
+  async _readHostWiki(auth, relativePath) {
+    if (!this.wikiSource) fail('ERR_UNAVAILABLE', 'Fonte wiki do host indisponível.');
+    let resolved;
+    try { resolved = await this.wikiSource.readFile(structuredClone(auth), relativePath); }
+    catch (error) {
+      if (error instanceof ComposerError) throw error;
+      fail('ERR_UNAVAILABLE', 'Fonte wiki do host indisponível.');
+    }
+    if (!resolved || !(Buffer.isBuffer(resolved.bytes) || resolved.bytes instanceof Uint8Array) || resolved.relative_path !== relativePath) {
+      fail('ERR_CONTEXT_STALE', 'A página não está mais no snapshot ativo.');
+    }
+    return resolved;
   }
 
   removeReference(auth, draftId, referenceId, expectedRevision) {
