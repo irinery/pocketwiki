@@ -36,6 +36,12 @@ export class ComposerPolicy {
     return token;
   }
   revokeObject(token) { if (token && typeof token === 'object') this.#objects.delete(token); }
+  assertObject(auth, token) {
+    validateAuth(auth);
+    this.authorize(auth);
+    const grant = token && typeof token === 'object' ? this.#objects.get(token) : null;
+    if (!grant || grant.owner !== ownerKey(auth) || grant.handle.fd !== grant.fd) fail('ERR_FORBIDDEN', 'Objeto não concedido.');
+  }
   async captureObject(auth, token) {
     validateAuth(auth);
     this.authorize(auth);
@@ -136,8 +142,14 @@ export class ComposerGateway {
   async stageGranted({ bearer, thread_id, grant }) {
     const identity = this.#authenticate(bearer, thread_id);
     const captured = await this.#policy.captureObject(identity, grant);
+    const current = this.#authenticate(bearer, thread_id);
+    if (ownerKey(current) !== ownerKey(identity)) fail('ERR_FORBIDDEN', 'Identidade alterada.');
+    this.#policy.assertObject(current, grant);
     const content_base64 = captured.bytes.toString('base64');
     const staged = await this.#service.stage(identity, { thread_id, filename: captured.filename, mime: captured.mime, content_base64 });
+    const publication = this.#authenticate(bearer, thread_id);
+    if (ownerKey(publication) !== ownerKey(identity)) fail('ERR_FORBIDDEN', 'Identidade alterada.');
+    this.#policy.assertObject(publication, grant);
     return { reference: staged.reference, preview: { mime: captured.mime, content_base64, trust: 'untrusted_content' } };
   }
   async previewQuote({ bearer, thread_id, root, relative_path, start_byte, end_byte }) {
