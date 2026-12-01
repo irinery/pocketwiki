@@ -1,0 +1,13 @@
+# Memory recall identity: checkpoint for #63 / #81
+
+Reviewed base: `1f8fa86`.
+
+`MemoryHarnessService` currently receives a pathname, not a trusted directory descriptor. `#storeFor` and `secureDirectory` perform pathname operations, and `scopedSessions` checks a pathname with `lstat` before reading that pathname again. The file may therefore differ from the checked object, and validating only the final component does not bind its ancestors. Similar pathname reads exist in capture, legacy mapping and metadata. This review does not establish containment, isolation or safety of those paths.
+
+A candidate authority boundary is a runtime-owned memory-root grant, opened and authenticated before handing a live directory descriptor to `MemoryHarnessService`. The service would derive a namespace-relative path only after policy and association authorization, and pass the grant plus relative name to a platform reader that resolves beneath the grant without following links, checks regular-file type and size, and reads from the same descriptor with a bounded stream. Its contract must also define directory replacement, hardlinks, ownership, lifetime and errors. A pathname supplied by the request or freshly opened after validation is not such a grant. This is a proposed boundary, not an implemented or verified port.
+
+The existing composer reader is not an available implementation: `readAuthorizedFile` returns `ERR_UNAVAILABLE` because containment and hardlink uniqueness have not been proved together. The C helper's post-open link-count check is not by itself that proof. Do not enable the SERVICE-0013 path on the strength of this checkpoint. The memory service's direct methods currently contain the vulnerable read and are not themselves made fail-closed by this document.
+
+A read-only smoke check on the base confirmed deterministic event validation, rejection of an empty batch, and distinct derived pathnames for two project IDs. This is not evidence of authorization, persisted capture, recall provenance, ranking, restart recovery, or filesystem containment. No race, symlink, path-swap, or exploit scenario was run. The capture path removes its intent journal on commit, so it was not executed under the current no-deletion constraint.
+
+Remaining work: establish and review the root-grant and platform threat model; implement and integrate the bounded descriptor-based reader and fail-closed capability gate; validate legitimate service behavior and the required adversarial cases under separately authorized conditions; then run #81's rig and record its exact tested revision. No production code was changed here.
