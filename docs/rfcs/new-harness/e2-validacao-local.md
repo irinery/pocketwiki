@@ -39,3 +39,33 @@ A validação de identidade interrompeu a execução antes do primeiro par. O ma
 | Diagnósticos · #84 e #85 | #84 depende da PocketKernel #20. #85 depende de #84 |
 
 Na integração da #86, validar os três SHAs finais e os hashes de schema, fixtures e matriz nos 12 pares cumulativos. Registrar os comandos, seed, modo de autenticação, evidências sanitizadas e relatório com `gate_passed=true` e zero skips para revisão na PocketWiki #40.
+
+## Checkpoints das frentes locais
+
+| Issue | Evidência local | O que falta |
+| --- | --- | --- |
+| #66 | PocketKernel `dbe40d2325438b3fa449cdd15adee52896a35304` registra a inspeção do Mac disponível | Validar o binário cross-UID em macOS descartável com dois UIDs dedicados |
+| #67 | Candidato Kernel `25370003e485becc4b84138b8c917e816c809973` compilado para Linux arm64 com Go 1.26.0. Comando, hash do binário e política do container no checkpoint `94eaffe199da3daad3ee018ca0b97aee1c2cdcc8` | Autorizar as operações do teste sobre seu próprio estado sintético e executar o fixture |
+| #73 | Wiki `cf8476590c50abfd83593f5945c60eb312f0dc1d`. Gateway autenticado preservou o draft quando a leitura live foi recusada. A captura Swift por descritor passou com anexo sintético | Integrar seletor e transporte ao host autenticado e demonstrar a leitura live pelo entry point |
+| #63 e #81 | Wiki `01b25ad2e31feacd258011508b1af965256e1376` registra a falta de autoridade por descritor e a verificação da validação de eventos e caminhos distintos por projeto | Implementar a concessão de raiz e provar captura, isolamento e proveniência no serviço |
+| PocketKernel #20 e Wiki #84 | Wiki `1f8fa862f49bf13fcf8374eba76c0340804a88c4` passou os seis testes da fachada com portas injetadas. O candidato Kernel `090130492c06f7b78a1654a9022cfefb510e9ad8` passou o teste de mapeamento de estados independentes | Integrar os adapters, o transporte autenticado antes de usar credenciais e a rota pública |
+
+Os comandos abaixo passaram localmente sem skips nas linhas executadas. A captura Swift produziu `native object capture: ok`. A suíte JavaScript de diagnóstico usou portas injetadas. A validação de estados no Kernel rodou com Go 1.26.0 e acesso ao proxy de módulos desativado.
+
+```sh
+# PocketWiki no SHA do Composer acima
+node --test Tests/Harness/composer/live-root-gateway-disabled.test.mjs
+task_tmp=$(mktemp -d "${TMPDIR:-/tmp}/e2-73-verified.XXXXXXXX")
+swiftc -module-cache-path "$task_tmp/swift-cache" \
+  Sources/PocketWikiMac/Services/Harness/Composer/ComposerObjectCapture.swift \
+  Tests/Harness/composer/swift-object-capture-test.swift \
+  -o "$task_tmp/object-capture-test"
+"$task_tmp/object-capture-test"
+
+# PocketWiki no SHA da fachada acima
+node --test Tests/Harness/diagnostics/service.test.mjs
+
+# PocketKernel no SHA de diagnóstico acima
+GOTOOLCHAIN=go1.26.0 GOPROXY=off go test -work ./harness/diagnostics \
+  -run '^TestHealthComponents$' -count=1 -v
+```
