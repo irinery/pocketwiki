@@ -22,7 +22,14 @@ test('upload autenticado mostra os bytes persistidos e só entrega referência a
   await credentialHost.bootstrap(['context.read'], { threadId: thread });
   const policy = new ComposerPolicy([{ principal_id: principal, environment_id: environment, thread_id: thread, roots: [] }]);
   const gateway = new ComposerGateway({ service, credentialHost, policy });
-  const server = await startComposerHTTP({ gateway });
+  const disabled = await startComposerHTTP({ gateway });
+  t.after(() => new Promise((resolve) => disabled.close(resolve)));
+  const disabledResponse = await fetch(`http://127.0.0.1:${disabled.address().port}/v1/composer/upload/preview`, {
+    method: 'POST', headers: { authorization: `Bearer ${bearer}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ thread_id: thread, input: {} })
+  });
+  assert.equal(disabledResponse.status, 400);
+  const server = await startComposerHTTP({ gateway, experimentalUploadForTests: true });
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const post = (route, input, token = bearer) => fetch(`http://127.0.0.1:${server.address().port}/v1/composer/upload/${route}`, {
     method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
@@ -35,6 +42,7 @@ test('upload autenticado mostra os bytes persistidos e só entrega referência a
   assert.equal(response.status, 200);
   const { preview_id, preview, reference } = await response.json();
   assert.equal(reference, undefined);
+  assert.equal(new ComposerService({ dataDir }).state.staging.length, 0);
   assert.deepEqual(preview, { filename: 'nota.txt', mime: 'text/plain', content_base64, sha256: expectedHash, trust: 'untrusted_content' });
   assert.equal((await post('confirm', { preview_id, sha256: expectedHash }, 'invalid')).status, 403);
   assert.equal((await post('confirm', { preview_id, sha256: '0'.repeat(64) })).status, 409);
@@ -53,6 +61,12 @@ test('upload autenticado mostra os bytes persistidos e só entrega referência a
   assert.equal((await post('confirm', { preview_id: second.preview_id, sha256: expectedHash })).status, 200);
   assert.equal((await post('preview', { filename: '../invalid', mime: 'text/plain', content_base64 })).status, 400);
   assert.equal((await post('preview', { filename: 'x', mime: 'text/plain', content_base64, path: '/tmp/x' })).status, 400);
+  const clock = Date.now;
+  const expired = await (await post('preview', { filename: 'expired.txt', mime: 'text/plain', content_base64 })).json();
+  try {
+    Date.now = () => clock() + 600_001;
+    assert.equal((await post('confirm', { preview_id: expired.preview_id, sha256: expectedHash })).status, 409);
+  } finally { Date.now = clock; }
   const pending = await (await post('preview', { filename: 'revoked.txt', mime: 'text/plain', content_base64 })).json();
   const oldBearer = bearer;
   assert.equal(await credentialHost.revoke(oldBearer), true);

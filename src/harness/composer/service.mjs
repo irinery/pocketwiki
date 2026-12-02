@@ -71,6 +71,20 @@ function decodeBase64(encoded) {
   return bytes;
 }
 
+export function validateStageInput(auth, input) {
+  validateAuth(auth);
+  if (!isPlainObject(input) || Object.keys(input).some((key) => !['thread_id', 'filename', 'mime', 'content_base64'].includes(key))) fail('ERR_INVALID', 'Entrada de stage inválida.');
+  const { thread_id, filename, mime, content_base64 } = input;
+  if (!UUID.test(thread_id ?? '')) fail('ERR_INVALID', 'thread_id inválido.');
+  if (thread_id !== auth.thread_id) fail('ERR_FORBIDDEN', 'Thread não autorizada.');
+  const filenameBytes = validateString(filename, 1, 255, 'Nome do arquivo');
+  if (filename === '.' || filename === '..' || /[\\/\u0000-\u001f\u007f]/.test(filename) || path.basename(filename) !== filename) fail('ERR_INVALID', 'O nome precisa ser um basename simples.');
+  if (!Object.hasOwn(MIME_LIMITS, mime)) fail('ERR_UNSUPPORTED', 'MIME não aceito para staging.');
+  const bytes = decodeBase64(content_base64);
+  if (bytes.byteLength > MIME_LIMITS[mime]) fail('ERR_INVALID', 'Anexo excede o limite do MIME.');
+  return { bytes, filenameBytes };
+}
+
 function cleanState(value) {
   if (!isPlainObject(value) || value.version !== 1 || !Array.isArray(value.drafts) || !Array.isArray(value.staging) || !Array.isArray(value.prepared) || !Array.isArray(value.snapshots) || !Array.isArray(value.events) || !Array.isArray(value.counters)) fail('ERR_UNAVAILABLE', 'Estado local do composer inválido.');
   return value;
@@ -166,16 +180,8 @@ export class ComposerService {
   }
 
   stage(auth, input) {
-    validateAuth(auth);
-    if (!isPlainObject(input) || Object.keys(input).some((key) => !['thread_id', 'filename', 'mime', 'content_base64'].includes(key))) fail('ERR_INVALID', 'Entrada de stage inválida.');
-    const { thread_id, filename, mime, content_base64 } = input;
-    if (!UUID.test(thread_id ?? '')) fail('ERR_INVALID', 'thread_id inválido.');
-    if (thread_id !== auth.thread_id) fail('ERR_FORBIDDEN', 'Thread não autorizada.');
-    const filenameBytes = validateString(filename, 1, 255, 'Nome do arquivo');
-    if (filename === '.' || filename === '..' || /[\\/\u0000-\u001f\u007f]/.test(filename) || path.basename(filename) !== filename) fail('ERR_INVALID', 'O nome precisa ser um basename simples.');
-    if (!Object.hasOwn(MIME_LIMITS, mime)) fail('ERR_UNSUPPORTED', 'MIME não aceito para staging.');
-    const bytes = decodeBase64(content_base64);
-    if (bytes.byteLength > MIME_LIMITS[mime]) fail('ERR_INVALID', 'Anexo excede o limite do MIME.');
+    const { bytes, filenameBytes } = validateStageInput(auth, input);
+    const { filename, mime, content_base64 } = input;
     this._collectExpired();
     const used = this.state.staging.filter((item) => item.owner === ownerKey(auth)).reduce((sum, item) => sum + item.reference.size_bytes, 0);
     if (used + bytes.byteLength > 4 * 1024 * 1024) fail('ERR_BUDGET', 'Staging excede 4 MiB.');

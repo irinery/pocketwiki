@@ -25,11 +25,13 @@ async function readBody(req, field) {
 
 // Private E2 context endpoint. Bind is intentionally fixed to loopback; a
 // remote authenticated TLS transport is a separate E3 integration.
-export async function startComposerHTTP({ gateway }) {
+export async function startComposerHTTP({ gateway, experimentalUploadForTests = false }) {
   if (!gateway || typeof gateway.callLocal !== 'function') throw new TypeError('Composer gateway required');
   const server = http.createServer(async (req, res) => {
     try {
-      if (req.method !== 'POST' || !['/v1/composer/pin', '/v1/composer/resolve', '/v1/composer/execute', '/v1/composer/upload/preview', '/v1/composer/upload/confirm'].includes(req.url) || !/^application\/json(?:\s*;|\s*$)/i.test(req.headers['content-type'] ?? '')) throw new ComposerError('ERR_INVALID', 'Rota ou conteúdo inválido.');
+      const routes = ['/v1/composer/pin', '/v1/composer/resolve', '/v1/composer/execute'];
+      if (experimentalUploadForTests === true) routes.push('/v1/composer/upload/preview', '/v1/composer/upload/confirm');
+      if (req.method !== 'POST' || !routes.includes(req.url) || !/^application\/json(?:\s*;|\s*$)/i.test(req.headers['content-type'] ?? '')) throw new ComposerError('ERR_INVALID', 'Rota ou conteúdo inválido.');
       const bearer = /^Bearer ([A-Za-z0-9_-]+)$/.exec(req.headers.authorization ?? '')?.[1];
       if (!bearer) throw new ComposerError('ERR_FORBIDDEN', 'Credencial ausente.');
       const isExecute = req.url.endsWith('/execute');

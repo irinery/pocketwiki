@@ -2,7 +2,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fstatSync } from 'node:fs';
 import { validateAgainst, validateOperationInput } from '../contracts/validate.mjs';
-import { UUID, MIME_LIMITS, ComposerError, canonicalJSON, digest, fail, isPlainObject, ownerKey, validateAuth, validateString } from './service.mjs';
+import { UUID, MIME_LIMITS, ComposerError, canonicalJSON, digest, fail, isPlainObject, ownerKey, validateAuth, validateString, validateStageInput } from './service.mjs';
 
 const AUDIENCE = 'pocketwiki.context.v1';
 const boundPolicies = new WeakMap();
@@ -97,7 +97,8 @@ export class ComposerGateway {
   #host;
   #policy;
   #verifyAccepted;
-  #pendingUploads = new Map();
+  #pendingUpload = null;
+  #pendingTimer = null;
   constructor({ service, credentialHost, policy, verifyAccepted = null }) {
     if (!service || typeof credentialHost?.authenticate !== 'function' || !(policy instanceof ComposerPolicy)) throw new TypeError('Composer service, credential host and policy are required');
     const existing = boundPolicies.get(service);
@@ -154,33 +155,38 @@ export class ComposerGateway {
     this.#policy.assertObject(publication, grant);
     return { reference: staged.reference, preview: { mime: captured.mime, content_base64, trust: 'untrusted_content' } };
   }
-  // Explicitly uploaded bytes are staged before preview. The reference stays
-  // private until the same authenticated owner confirms the displayed hash.
+  // Experimental private port: previews are process-local, bounded to one
+  // pending upload, and become durable only after explicit confirmation.
   async previewUpload({ bearer, thread_id, input }) {
     const identity = this.#authenticate(bearer, thread_id);
     if (!isPlainObject(input) || Object.keys(input).length !== 3 ||
         !['filename', 'mime', 'content_base64'].every((key) => Object.hasOwn(input, key))) fail('ERR_INVALID', 'Upload inválido.');
     const stageInput = { thread_id, filename: input.filename, mime: input.mime, content_base64: input.content_base64 };
     if (!validateOperationInput('composer.stage', stageInput).valid) fail('ERR_INVALID', 'Upload inválido.');
+    const { bytes } = validateStageInput(identity, stageInput);
     const owner = ownerKey(identity);
+    const now = Date.now();
+    if (this.#pendingUpload && this.#pendingUpload.expires > now && this.#pendingUpload.owner !== owner) fail('ERR_BUDGET', 'Outra prévia está pendente.');
     const ticket = randomUUID();
-    this.#pendingUploads.set(owner, { ticket, credential: digest(Buffer.from(bearer)) });
-    const staged = await this.#service.stage(identity, stageInput);
-    const current = this.#authenticate(bearer, thread_id);
-    if (ownerKey(current) !== owner || this.#pendingUploads.get(owner)?.ticket !== ticket) fail('ERR_FORBIDDEN', 'Prévia indisponível.');
-    this.#pendingUploads.set(owner, { ticket, credential: digest(Buffer.from(bearer)), reference: staged.reference });
+    const sha256 = digest(bytes);
+    clearTimeout(this.#pendingTimer);
+    this.#pendingUpload = { owner, ticket, credential: digest(Buffer.from(bearer)), stageInput, sha256, expires: now + 600_000 };
+    this.#pendingTimer = setTimeout(() => { if (this.#pendingUpload?.ticket === ticket) this.#pendingUpload = null; }, 600_000);
+    this.#pendingTimer.unref();
     return { preview_id: ticket, preview: { filename: input.filename, mime: input.mime,
-      content_base64: input.content_base64, sha256: staged.reference.sha256, trust: 'untrusted_content' } };
+      content_base64: input.content_base64, sha256, trust: 'untrusted_content' } };
   }
-  confirmUpload({ bearer, thread_id, input }) {
+  async confirmUpload({ bearer, thread_id, input }) {
     const identity = this.#authenticate(bearer, thread_id);
     if (!isPlainObject(input) || Object.keys(input).length !== 2 || !UUID.test(input.preview_id ?? '') ||
         typeof input.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(input.sha256)) fail('ERR_INVALID', 'Confirmação inválida.');
-    const owner = ownerKey(identity);
-    const pending = this.#pendingUploads.get(owner);
-    if (!pending?.reference || pending.ticket !== input.preview_id || pending.credential !== digest(Buffer.from(bearer)) || pending.reference.sha256 !== input.sha256) fail('ERR_CONTEXT_STALE', 'Prévia indisponível ou alterada.');
-    this.#pendingUploads.delete(owner);
-    return { reference: pending.reference };
+    const pending = this.#pendingUpload;
+    if (!pending || pending.owner !== ownerKey(identity) || pending.ticket !== input.preview_id ||
+        pending.credential !== digest(Buffer.from(bearer)) || pending.sha256 !== input.sha256 || pending.expires <= Date.now()) fail('ERR_CONTEXT_STALE', 'Prévia indisponível ou alterada.');
+    this.#pendingUpload = null;
+    clearTimeout(this.#pendingTimer);
+    this.#pendingTimer = null;
+    return this.#service.stage(identity, pending.stageInput);
   }
   async previewQuote({ bearer, thread_id, root, relative_path, start_byte, end_byte }) {
     const identity = this.#authenticate(bearer, thread_id);
