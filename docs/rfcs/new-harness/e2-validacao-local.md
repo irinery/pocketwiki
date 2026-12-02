@@ -69,3 +69,17 @@ node --test Tests/Harness/diagnostics/service.test.mjs
 GOTOOLCHAIN=go1.26.0 GOPROXY=off go test -work ./harness/diagnostics \
   -run '^TestHealthComponents$' -count=1 -v
 ```
+
+## Continuação local em 2026-12-02
+
+- PocketWiki `6fcf3a0d80b497334f0e5728488264213b63edd4` adiciona `--retain-workdir` ao executor. `node --test Tests/NewHarnessE2E/retained-workdir.test.mjs` confirmou a preservação de relatório/log existentes e a reserva de uma saída nova. No mesmo SHA, o comando real abaixo saiu com código 2 por falta do manifesto E2, com diretório de saída vazio. Os SHAs de Kernel e MiddlewareAuth foram os da pré-validação acima. A opção preserva o workspace do executor principal. As rotinas chamadas pelas suítes gerenciam seus próprios arquivos e recursos.
+- PocketWiki `e95324f64f94cea9b1cb5136b6cc989a1ef8f943` adiciona uma prova experimental de upload com prévia autenticada no Composer. `node --test Tests/Harness/composer/upload-http.test.mjs` passou com a rota desligada por padrão, staging só após confirmação do hash, expiração, replay recusado e revogação. Faltam host de produção, UI, revisão dos endpoints e a prova do recorte live.
+- PocketWiki `6d493ecb6e17b4c8f00d6d320015f45afd543eb8` adiciona um leitor experimental de sessão com descritor herdado. `node --test Tests/Harness/memory/trusted-session-reader.test.mjs` passou com sessão legítima, dados inválidos e tamanho acima do limite existente. O host ainda precisa provisionar a raiz com autoridade e isolamento comprovados antes de ligar o leitor ao serviço.
+
+```sh
+# Na raiz do checkout com --retain-workdir, usando os dois checkouts locais.
+export POCKETKERNEL_NH00_ROOT MIDDLEWAREAUTH_NHTEST_ROOT
+report_parent=$(mktemp -d "${TMPDIR:-/tmp}/pocketwiki-e2-local.XXXXXXXX")
+./script/test_new_harness_e2e.sh --stage E2 --surface all \
+  --report-dir "$report_parent/report" --retain-workdir
+```
