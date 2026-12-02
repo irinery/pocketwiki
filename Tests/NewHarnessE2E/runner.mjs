@@ -20,14 +20,24 @@ const stage = args.stage;
 const surface = args.surface;
 const reportDir = args.reportDir;
 const stageNumber = Number(stage.slice(1));
-const reportName = stage.toLowerCase() + '-' + surface + '.json';
+const shardName = stage.toLowerCase() + '-' + surface;
+const reportPath = path.join(reportDir, shardName + '.json');
+const artifactDir = path.join(reportDir, shardName);
 let exitCode = 0;
 let tempHome;
 
 try {
-  // Invalidate previous output before any preflight can fail.
-  await rm(path.join(reportDir, reportName), { force: true });
-  await rm(path.join(reportDir, stage.toLowerCase() + '-' + surface), { recursive: true, force: true });
+  if (args.retainWorkdir) {
+    // Reserve a fresh directory without invalidating anyone else's reports.
+    await mkdir(reportDir, { mode: 0o700 }).catch((error) => {
+      if (error.code === 'EEXIST') throw configError('--retain-workdir exige um --report-dir novo');
+      throw error;
+    });
+  } else {
+    // Invalidate previous output before any preflight can fail.
+    await rm(reportPath, { force: true });
+    await rm(artifactDir, { recursive: true, force: true });
+  }
   requireProcessListing();
   const kernelRoot = process.env.POCKETKERNEL_NH00_ROOT || path.resolve(root, '../pocketkernel-nh00');
   const middlewareRoot = process.env.MIDDLEWAREAUTH_NHTEST_ROOT || path.resolve(root, '../middlewareAuth');
@@ -42,7 +52,6 @@ try {
 
   await mkdir(reportDir, { recursive: true });
   tempHome = await mkdtemp(path.join(os.tmpdir(), 'nh-test-runtime-'));
-  const artifactDir = path.join(reportDir, stage.toLowerCase() + '-' + surface);
   await mkdir(artifactDir, { recursive: true });
 
   const cases = [];
@@ -61,7 +70,7 @@ try {
     if (result.configurationError) exitCode = 2;
   }
 
-  const junitName = stage.toLowerCase() + '-' + surface + '.junit.xml';
+  const junitName = shardName + '.junit.xml';
   const failures = cases.filter((item) => item.status !== 'passed').length;
   const junit = '<?xml version="1.0" encoding="UTF-8"?>\n' +
     '<testsuite name="NH-TEST ' + xmlEscape(stage + '/' + surface) + '" tests="' + cases.length + '" failures="' + failures + '" errors="0" skipped="0">\n' +
@@ -82,7 +91,6 @@ try {
     cases,
     exit_code: exitCode
   };
-  const reportPath = path.join(reportDir, reportName);
   await writeFile(reportPath, JSON.stringify(report, null, 2) + '\n');
   console.log('NH-TEST report: ' + reportPath);
   for (const result of cases) console.log(result.id + '/' + result.surface + ': ' + result.status);
@@ -90,16 +98,18 @@ try {
   exitCode = error.exitCode || 2;
   process.stderr.write('NH-TEST configuration failure: ' + error.message + '\n');
 } finally {
-  if (tempHome) await removeIsolatedHome(tempHome);
+  if (tempHome && args.retainWorkdir) console.error('NH-TEST workspace mantido localmente: ' + tempHome);
+  else if (tempHome) await removeIsolatedHome(tempHome);
 }
 process.exitCode = exitCode;
 
 function parseArgs(values) {
-  const parsed = { stage: null, surface: 'all', reportDir: null };
+  const parsed = { stage: null, surface: 'all', reportDir: null, retainWorkdir: false };
   for (let i = 0; i < values.length; i += 1) {
     if (values[i] === '--stage') parsed.stage = values[++i];
     else if (values[i] === '--surface') parsed.surface = values[++i];
     else if (values[i] === '--report-dir') parsed.reportDir = values[++i];
+    else if (values[i] === '--retain-workdir') parsed.retainWorkdir = true;
     else throw configError('argumento desconhecido: ' + values[i]);
   }
   if (!/^E[0-6]$/.test(parsed.stage || '')) throw configError('use --stage E0..E6');
