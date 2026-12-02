@@ -53,4 +53,11 @@ test('upload autenticado mostra os bytes persistidos e só entrega referência a
   assert.equal((await post('confirm', { preview_id: second.preview_id, sha256: expectedHash })).status, 200);
   assert.equal((await post('preview', { filename: '../invalid', mime: 'text/plain', content_base64 })).status, 400);
   assert.equal((await post('preview', { filename: 'x', mime: 'text/plain', content_base64, path: '/tmp/x' })).status, 400);
+  const pending = await (await post('preview', { filename: 'revoked.txt', mime: 'text/plain', content_base64 })).json();
+  const oldBearer = bearer;
+  assert.equal(await credentialHost.revoke(oldBearer), true);
+  assert.equal((await post('confirm', { preview_id: pending.preview_id, sha256: expectedHash }, oldBearer)).status, 403);
+  await credentialHost.bootstrap(['context.read'], { threadId: thread });
+  assert.equal((await post('confirm', { preview_id: pending.preview_id, sha256: expectedHash })).status, 409);
+
 });

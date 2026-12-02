@@ -164,11 +164,11 @@ export class ComposerGateway {
     if (!validateOperationInput('composer.stage', stageInput).valid) fail('ERR_INVALID', 'Upload inválido.');
     const owner = ownerKey(identity);
     const ticket = randomUUID();
-    this.#pendingUploads.set(owner, { ticket });
+    this.#pendingUploads.set(owner, { ticket, credential: digest(Buffer.from(bearer)) });
     const staged = await this.#service.stage(identity, stageInput);
     const current = this.#authenticate(bearer, thread_id);
     if (ownerKey(current) !== owner || this.#pendingUploads.get(owner)?.ticket !== ticket) fail('ERR_FORBIDDEN', 'Prévia indisponível.');
-    this.#pendingUploads.set(owner, { ticket, reference: staged.reference });
+    this.#pendingUploads.set(owner, { ticket, credential: digest(Buffer.from(bearer)), reference: staged.reference });
     return { preview_id: ticket, preview: { filename: input.filename, mime: input.mime,
       content_base64: input.content_base64, sha256: staged.reference.sha256, trust: 'untrusted_content' } };
   }
@@ -178,7 +178,7 @@ export class ComposerGateway {
         typeof input.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(input.sha256)) fail('ERR_INVALID', 'Confirmação inválida.');
     const owner = ownerKey(identity);
     const pending = this.#pendingUploads.get(owner);
-    if (!pending?.reference || pending.ticket !== input.preview_id || pending.reference.sha256 !== input.sha256) fail('ERR_CONTEXT_STALE', 'Prévia indisponível ou alterada.');
+    if (!pending?.reference || pending.ticket !== input.preview_id || pending.credential !== digest(Buffer.from(bearer)) || pending.reference.sha256 !== input.sha256) fail('ERR_CONTEXT_STALE', 'Prévia indisponível ou alterada.');
     this.#pendingUploads.delete(owner);
     return { reference: pending.reference };
   }
