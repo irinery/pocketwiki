@@ -29,13 +29,19 @@ export async function startComposerHTTP({ gateway }) {
   if (!gateway || typeof gateway.callLocal !== 'function') throw new TypeError('Composer gateway required');
   const server = http.createServer(async (req, res) => {
     try {
-      if (req.method !== 'POST' || !['/v1/composer/pin', '/v1/composer/resolve', '/v1/composer/execute'].includes(req.url) || !/^application\/json(?:\s*;|\s*$)/i.test(req.headers['content-type'] ?? '')) throw new ComposerError('ERR_INVALID', 'Rota ou conteúdo inválido.');
+      if (req.method !== 'POST' || !['/v1/composer/pin', '/v1/composer/resolve', '/v1/composer/execute', '/v1/composer/upload/preview', '/v1/composer/upload/confirm'].includes(req.url) || !/^application\/json(?:\s*;|\s*$)/i.test(req.headers['content-type'] ?? '')) throw new ComposerError('ERR_INVALID', 'Rota ou conteúdo inválido.');
       const bearer = /^Bearer ([A-Za-z0-9_-]+)$/.exec(req.headers.authorization ?? '')?.[1];
       if (!bearer) throw new ComposerError('ERR_FORBIDDEN', 'Credencial ausente.');
       const isExecute = req.url.endsWith('/execute');
       const body = await readBody(req, isExecute ? 'command' : 'input');
       if (isExecute) {
         const result = await gateway.executeAccepted({ bearer, thread_id: body.thread_id, command: body.command });
+        respond(res, 200, result);
+        return;
+      }
+      if (req.url === '/v1/composer/upload/preview' || req.url === '/v1/composer/upload/confirm') {
+        const method = req.url.endsWith('/preview') ? 'previewUpload' : 'confirmUpload';
+        const result = await gateway[method]({ bearer, thread_id: body.thread_id, input: body.input });
         respond(res, 200, result);
         return;
       }
