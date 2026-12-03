@@ -83,3 +83,17 @@ report_parent=$(mktemp -d "${TMPDIR:-/tmp}/pocketwiki-e2-local.XXXXXXXX")
 ./script/test_new_harness_e2e.sh --stage E2 --surface all \
   --report-dir "$report_parent/report" --retain-workdir
 ```
+
+### Transporte privado para o probe da #84
+
+Reexecutei a prova integrada com PocketKernel `23fff6141f3a72cc0b05680132701d33270e4439` e MiddlewareAuth `acbb4425802801dedbcf2d728b5b28d93696b02f`. O Kernel iniciou o comando real com um socket Unix conectado herdado. A prova passou nos cenários `health` e `authorized`, com detector de corrida, zero skips e sem proxy ou listener TCP. A credencial do cenário autorizado é sintética. Faltam ligar o transporte à rota pública de diagnóstico e provar os estados, versões e capabilities exigidos pela #84. A primeira execução ampla do subagente usou testes com limpeza automática de diretórios sintéticos. A reexecução abaixo usou a versão focada que preserva os diretórios da fixture e o workspace do Go.
+
+```sh
+proof_root=$(mktemp -d "${TMPDIR:-/tmp}/e2-bridge-verified.XXXXXXXX")
+# No checkout do MiddlewareAuth
+GOPROXY=off go build -work -o "$proof_root/middleware" ./cmd/middleware-codex-oauth
+# No checkout do PocketKernel, com o mesmo proof_root
+GOPROXY=off MIDDLEWARE_PRIVATE_BINARY="$proof_root/middleware" \
+  go test -work -race -tags nhmiddlewareprivate ./harness/diagnostics \
+  -run '^TestMiddlewarePrivateIntegration$' -count=1 -v
+```
