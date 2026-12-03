@@ -53,6 +53,17 @@
       "Tests/HarnessUI/runtime/runtime-proof.test.mjs",
       "Tests/HarnessUI/runtime/web-trace.mjs",
       "Tests/HarnessUI/runtime/web-trace.test.mjs"
+    ],
+    "E2": [
+      "docs/rfcs/new-harness/0003-providers-capabilities.md",
+      "docs/rfcs/new-harness/0005-composer-contexto.md",
+      "docs/rfcs/new-harness/0006-permissoes-aprovacoes.md",
+      "docs/rfcs/new-harness/0007-projetos-worktrees.md",
+      "docs/rfcs/new-harness/0013-memoria-evidencias.md",
+      "docs/rfcs/new-harness/0016-diagnostico-compatibilidade.md",
+      "Tests/NewHarnessE2E/dependency-pins.mjs",
+      "Tests/NewHarnessE2E/dependency-pins.test.mjs",
+      "Tests/NewHarnessE2E/retained-workdir.test.mjs"
     ]
   }
 }
