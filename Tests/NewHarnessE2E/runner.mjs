@@ -10,6 +10,7 @@ import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { runWithinDeadline, requireProcessListing } from './deadline-sync.mjs';
 import { targetIdentity, assertSameIdentity, assertUIHostIdentity } from './gate-aggregator.mjs';
+import { readDependencyPins } from './dependency-pins.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -43,7 +44,7 @@ try {
   const middlewareRoot = process.env.MIDDLEWAREAUTH_NHTEST_ROOT || path.resolve(root, '../middlewareAuth');
   const targetSHA = gitSHA(root);
   const identity = await targetIdentity(root, kernelRoot, middlewareRoot, targetSHA, stage);
-  const baseSHAs = parsePinnedSHAs(await readFile(path.join(root, 'docs/rfcs/new-harness/nhtest-base-shas.md'), 'utf8'));
+  const baseSHAs = await readDependencyPins(root, stage);
   if (identity.pocketkernel_sha !== baseSHAs.pocketkernel || identity.middlewareauth_sha !== baseSHAs.middlewareauth) throw configError('SHA de dependência diferente do pin ativo');
   const matrix = JSON.parse(await readFile(matrixPath, 'utf8'));
   const selected = selectedPairs(stageNumber, surface, matrix);
@@ -226,7 +227,7 @@ async function runRuntimeUI(surface, artifactDir, tempHome, targetSHA, identity)
   const launch = surface === 'macos' ? superviseMacHost : runWithinDeadline;
   const timeout = surface === 'macos' ? 60 * 60_000 : 20 * 60_000;
   const result = await launch(process.execPath, [host, '--surface', surface, '--report-dir', output], {
-    cwd: source, env: { ...isolatedEnvironment(tempHome), NH_REPLAY_NONCE: nonce, POCKETKERNEL_NH00_ROOT: process.env.POCKETKERNEL_NH00_ROOT || path.resolve(root, '../pocketkernel-nh00'), MIDDLEWAREAUTH_NHTEST_ROOT: process.env.MIDDLEWAREAUTH_NHTEST_ROOT || path.resolve(root, '../middlewareAuth') }, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024
+    cwd: source, env: { ...isolatedEnvironment(tempHome), NH_TEST_STAGE: stage, NH_REPLAY_NONCE: nonce, POCKETKERNEL_NH00_ROOT: process.env.POCKETKERNEL_NH00_ROOT || path.resolve(root, '../pocketkernel-nh00'), MIDDLEWAREAUTH_NHTEST_ROOT: process.env.MIDDLEWAREAUTH_NHTEST_ROOT || path.resolve(root, '../middlewareAuth') }, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024
   }, Date.now() + timeout, timeout);
   const log = 'ui-0002-' + surface + '.log';
   await writeFile(path.join(artifactDir, log), redact((result.stdout || '') + '\n' + (result.stderr || result.error?.message || '')));
@@ -263,6 +264,7 @@ async function runLegacy(surface, artifactDir, tempHome, deadline, targetSHA) {
       cwd: macSource,
       env: {
         ...isolatedEnvironment(tempHome),
+        NH_TEST_STAGE: stage,
         POCKETWIKI_XCODE_DEVELOPER_DIR: process.env.POCKETWIKI_XCODE_DEVELOPER_DIR || '',
         POCKETKERNEL_NH00_ROOT: process.env.POCKETKERNEL_NH00_ROOT || path.resolve(root, '../pocketkernel-nh00'),
         MIDDLEWAREAUTH_NHTEST_ROOT: process.env.MIDDLEWAREAUTH_NHTEST_ROOT || path.resolve(root, '../middlewareAuth')
@@ -337,6 +339,7 @@ async function runLegacy(surface, artifactDir, tempHome, deadline, targetSHA) {
     cwd: webSource,
     env: {
       ...env,
+      NH_TEST_STAGE: stage,
       PLAYWRIGHT_BROWSERS_PATH: browserPath,
       NH_TEST_ARTIFACT_DIR: artifactDir,
       POCKETKERNEL_NH00_ROOT: process.env.POCKETKERNEL_NH00_ROOT || path.resolve(root, '../pocketkernel-nh00'),
@@ -399,12 +402,6 @@ async function cloneGitSnapshot(repository, sha, destination) {
 function ensureCleanTree(cwd, label) {
   const result = spawnSync('git', ['-C', cwd, 'status', '--porcelain=v1', '--untracked-files=no'], { encoding: 'utf8' });
   if (result.status !== 0 || result.stdout.trim()) throw configError(label + ' tracked files are dirty; refusing to emit a misleading SHA report');
-}
-function parsePinnedSHAs(text) {
-  const pocketkernel = text.match(/PocketKernel: \x60([a-f0-9]{40})\x60/);
-  const middleware = text.match(/MiddlewareAuth: \x60([a-f0-9]{40})\x60/);
-  if (!pocketkernel || !middleware) throw configError('registro de bases NH-TEST incompleto');
-  return { pocketkernel: pocketkernel[1], middlewareauth: middleware[1] };
 }
 function configError(message) { return Object.assign(new Error(message), { exitCode: 2 }); }
 function xmlEscape(value) { return String(value).replace(/[<>&"']/g, (character) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' })[character]); }

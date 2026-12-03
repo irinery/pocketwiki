@@ -4,6 +4,7 @@ import { assertRuntimeProof, runtimeProofExitCode } from './runtime-proof.mjs';
 import { createHelperLauncher, cleanupManagedHelpers } from './managed-helpers.mjs';
 import { helperPaths } from './supervisor.mjs';
 import { assertTrackedFlags, exportGitSnapshot } from '../git-snapshot.mjs';
+import { readDependencyPins } from '../dependency-pins.mjs';
 import { createServer } from 'node:http';
 import { runAndCapture } from '../deadline-process.mjs';
 import { runWithinDeadline, requireProcessListing } from '../deadline-sync.mjs';
@@ -93,9 +94,7 @@ try {
       if (!existsSync(path.join(root, file))) throw Object.assign(new Error('fontes do slot runtime indisponíveis: ' + file), { exitCode: 2 });
     }
   }
-  const pinned = await readFile(path.join(root, 'docs/rfcs/new-harness/nhtest-base-shas.md'), 'utf8');
-  const kernelSHA = pinned.match(/PocketKernel: \x60([a-f0-9]{40})\x60/)?.[1];
-  const middlewareSHA = pinned.match(/MiddlewareAuth: \x60([a-f0-9]{40})\x60/)?.[1];
+  const { pocketkernel: kernelSHA, middlewareauth: middlewareSHA } = await readDependencyPins(root, process.env.NH_TEST_STAGE);
   if (!kernelSHA || !middlewareSHA || gitSHA(kernelRoot) !== kernelSHA || gitSHA(middlewareRoot) !== middlewareSHA) {
     throw new Error('helper checkout diverge dos SHAs imutáveis registrados');
   }
