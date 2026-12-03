@@ -97,3 +97,9 @@ GOPROXY=off MIDDLEWARE_PRIVATE_BINARY="$proof_root/middleware" \
   go test -work -race -tags nhmiddlewareprivate ./harness/diagnostics \
   -run '^TestMiddlewarePrivateIntegration$' -count=1 -v
 ```
+
+### Pins cumulativos e validações de serviço
+
+- PocketWiki `be5e7f21b249cd90cee1f48b92c712910c70749a`. `node --test Tests/NewHarnessE2E/dependency-pins.test.mjs Tests/NewHarnessE2E/retained-workdir.test.mjs` passou 2/2. Executor, agregador, hosts legados e host de UI do runtime leem os pins da etapa. O registro de E2 fica em `e2-dependency-pins.json` e será preenchido com as dependências finais depois da integração. Nova execução pelo CLI com os checkouts candidatos saiu 2 no executor e 1 no agregador, ambos por falta do manifesto de fixtures E2. Nenhum par rodou.
+- PocketWiki `0fc14295842fb6a2343bdff05bb9c4b41d90ca7f`. `node --test Tests/Harness/composer/native-preview-store.test.mjs Tests/Harness/composer/object-broker.test.mjs Tests/Harness/composer/upload-http.test.mjs` passou 5/5. A porta privada de seleção mostrou os bytes e só os persistiu após confirmação do hash. O host autenticado de produção e o seletor da interface seguem pendentes.
+- PocketKernel `b185e2b4eaa1a43b96613369076edf0aaf45d14d` e MiddlewareAuth `acbb4425802801dedbcf2d728b5b28d93696b02f`. Reexecutado o comando de integração acima no novo SHA do Kernel, com 3/3 cenários. O comando real recusou a credencial sintética inválida com 401 e o candidato mapeou o resultado para `AUTH_INVALID`. Ainda faltam rota pública, autorização, versões e capabilities de diagnóstico.
