@@ -179,18 +179,37 @@ export class ComposerService {
   }
 
   _collectExpired() {
-    const before = JSON.stringify(this.state);
     const now = this.now();
-    this.state.staging = this.state.staging.filter((item) => item.expires_at_ms > now);
-    this.state.sources = this.state.sources.filter((item) => (item.expires_at_ms ?? 0) > now);
-    // Keep owner tombstones for idempotent unpin; discard expired context bytes.
-    for (const item of this.state.prepared) {
-      if (item.pins.length === 0 && item.expires_at_ms <= now) { item.segments = []; item.manifest = []; item.expired = true; }
+    let changed = false;
+    const retain = (key, keep) => {
+      const records = this.state[key];
+      const retained = records.filter(keep);
+      if (retained.length !== records.length) {
+        this.state[key] = retained;
+        changed = true;
+      }
+    };
+    const active = item => item.expires_at_ms > now;
+    retain('staging', active);
+    retain('sources', active);
+    retain('snapshots', active);
+    retain('drafts', active);
+    // An owner's oldest active snapshot determines its replay window.
+    const boundaries = new Map();
+    for (const { owner, as_of_seq } of this.state.snapshots) {
+      boundaries.set(owner, Math.min(boundaries.get(owner) ?? Infinity, as_of_seq));
     }
-    this.state.snapshots = this.state.snapshots.filter((item) => item.expires_at_ms > now);
-    this.state.events = this.state.events.filter((event) => event.committed_at_ms > now - SNAPSHOT_TTL_MS || this.state.snapshots.some((snapshot) => snapshot.owner === event.owner && event.seq > snapshot.as_of_seq));
-    this.state.drafts = this.state.drafts.filter((item) => item.expires_at_ms > now);
-    if (JSON.stringify(this.state) !== before) this._persist();
+    retain('events', event => event.committed_at_ms > now - SNAPSHOT_TTL_MS ||
+      event.seq > (boundaries.get(event.owner) ?? Infinity));
+    for (const item of this.state.prepared) {
+      if (item.pins.length || item.expires_at_ms > now) continue;
+      if (item.expired && !item.segments.length && !item.manifest.length) continue;
+      item.segments = [];
+      item.manifest = [];
+      item.expired = true;
+      changed = true;
+    }
+    if (changed) this._persist();
   }
 
   #bumpEvent(auth, type, entityId) {
