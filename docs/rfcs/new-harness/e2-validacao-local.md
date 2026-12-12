@@ -201,3 +201,19 @@ O probe confere pins e metadados VCS do MiddlewareAuth, executa o host Go com de
 Os testes usam SQLite e grants sintéticos em memória, uma rota privada por descritores herdados e o modelo de teste do legado. Ainda faltam autoridade persistente, reconciliação supervisionada, contrato de logs, filtro por run e ativação pelo host. A fixture interna limita a 100 os relatórios retidos por principal/ambiente, incluindo expirados. Esse limite conservador exige uma política de retenção antes de uso contínuo.
 
 Para permissões, no Kernel, `go test -work -race ./harness/permissions -run '^TestDomainMemory' -count=1` verifica disputa aprovar/negar, identidade, hash, paginação e replay local. Ainda faltam a sequência global, a autorização do executor, o receipt e a recuperação do efeito. Essas duas provas não emitem relatórios para o agregador nem liberam E2.
+
+## Autoridade do serviço de dados · #67
+
+O pin do Kernel passa a `4f3f227718c7abb6890c7c62baa4f6bde7fe69d9`. O MiddlewareAuth permanece em `6cdd7a0d4196200e5f9b4f96c8c75f0212ceaab3`. Os hashes e resultados anteriores pertencem aos respectivos trios de commits.
+
+No Kernel, a falha ao gravar uma concessão ou um verifier invalida o acesso afetado. Depois do reinício o host precisa reenviar a ACL. O fluxo de `issue()` em `Tests/Harness/runtime/kernel-integration.mjs` registra o grant antes de enviar o novo verifier. A publicação usa a mesma conexão SQLite do preparo à entrega, com revalidação após o commit e reserva de escrita limitada a 250 ms. O limite da conexão normal permanece inalterado.
+
+No checkout limpo do Kernel, os testes abaixo fazem parte da seleção de 28 testes de nível superior que passou no Darwin arm64 com detector de corridas. Os testes de publicação preservam arquivos sintéticos em diretórios privados e usam journal de rollback em memória.
+
+```sh
+GOPROXY=off GOTOOLCHAIN=go1.26.0 go test -work -race -mod=readonly -count=1 \
+  ./internal/harnessauth ./harness/runtime ./harness/datastore \
+  -run '^Test(AuthorityPersistence.*|PinnedPublication.*|StagedAuthorityMemory|DarwinIdentity.*)$'
+```
+
+A troca da geração de acesso do provider por outra conexão impediu a publicação da página antiga. A revogação SQL do agregado da fixture de workspaces impediu o próximo comando e preservou os bytes da projeção já confirmada. O teste de retomada de ACL usa a decodificação dos bytes anteriores. Ainda é preciso exercitar o reinício em processo separado e o WAL. O rig Linux agora distingue revogação por IPC administrativo e por mudança da autoridade SQL, antes da aplicação e depois do commit. A execução desses quatro casos entre UIDs diferentes segue pendente. O diagnóstico de identidade do Darwin continua recusando ativação quando a lista de grupos observável não permite comprovar isolamento.
