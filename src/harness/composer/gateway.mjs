@@ -3,7 +3,7 @@ import { matchLiveObject } from './live-object.mjs';
 import { randomUUID } from 'node:crypto';
 import { fstatSync } from 'node:fs';
 import { validateAgainst, validateOperationInput } from '../contracts/validate.mjs';
-import { UUID, MIME_LIMITS, ComposerError, composerDeadline, canonicalJSON, digest, fail, isPlainObject, ownerKey, validateAuth, validateString, validateStageInput } from './service.mjs';
+import { UUID, STAGING_TTL_MS, MIME_LIMITS, ComposerError, composerDeadline, canonicalJSON, digest, fail, isPlainObject, ownerKey, validateAuth, validateString, validateStageInput } from './service.mjs';
 
 const AUDIENCE = 'pocketwiki.context.v1';
 const boundPolicies = new WeakMap();
@@ -45,13 +45,21 @@ export class ComposerPolicy {
     if (typeof relative_path !== 'string' || path.basename(relative_path) !== object.filename) fail('ERR_INVALID', 'Nome da fonte divergente.');
     const token = this.grantObject(auth, object);
     const grant = this.#objects.get(token);
-    grant.live = { id: randomUUID(), root, relative_path };
+    const release = () => this.revokeObject(token);
+    const timer = setTimeout(release, STAGING_TTL_MS);
+    timer.unref();
+    grant.handle.once?.('close', release);
+    grant.live = { id: randomUUID(), root, relative_path, timer, release };
     this.#live.set(grant.live.id, token);
     return token;
   }
   revokeObject(token) {
     const grant = this.#objects.get(token);
-    if (grant?.live) this.#live.delete(grant.live.id);
+    if (grant?.live) {
+      clearTimeout(grant.live.timer);
+      grant.handle.off?.('close', grant.live.release);
+      this.#live.delete(grant.live.id);
+    }
     this.#objects.delete(token);
   }
   async readLive(auth, id, helper, deadline) {
@@ -69,6 +77,10 @@ export class ComposerPolicy {
     const captured = await this.captureObject(auth, token, deadline);
     await check();
     this.assertObject(auth, token);
+    deadline.guardCommit(() => {
+      this.assertObject(auth, token);
+      this.rootHandle(auth, root);
+    });
     return { ...captured, id };
   }
   assertObject(auth, token) {
@@ -199,7 +211,7 @@ export class ComposerGateway {
     const content_base64 = source.bytes.toString('base64');
     const staged = await this.#service.stage(identity, {
       thread_id, filename: source.filename, mime: source.mime, content_base64
-    }, source.id);
+    }, source.id, deadline);
     this.#recheck(bearer, thread_id, identity);
     this.#policy.assertObject(identity, grant);
     return { reference: staged.reference, preview: { mime: source.mime, content_base64, trust: 'untrusted_content' } };

@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
 import { closeSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -6,7 +5,6 @@ import path from 'node:path';
 import { ComposerCommandService } from './command.mjs';
 import { fail } from './service.mjs';
 
-const transaction = new AsyncLocalStorage();
 const methods = ['executeCommand', 'stage', 'saveDraft', 'getDraft', 'snapshot', 'eventsSince', 'previewFile', 'previewQuote', 'readQuote', 'removeReference', 'prepare', 'manifest', 'pin', 'resolve'];
 
 // Lock files are installed atomically with complete owner metadata. Recovery is
@@ -51,16 +49,19 @@ function acquire(lock) {
 }
 
 export class ComposerService extends ComposerCommandService {
+  #active = false;
+
   _runLocked(fn) {
-    const current = transaction.getStore();
-    if (current?.service === this && current.active) return fn();
+    // A host callback runs in the same async context as prepare. It must never
+    // inherit the writer's transaction or see its uncommitted state.
+    if (this.#active) fail('ERR_UNAVAILABLE', 'Store ocupado.');
     const lock = path.join(this.dataDir, '.composer-lock');
     acquire(lock);
-    const context = { service: this, active: true };
-    const release = () => { context.active = false; try { unlinkSync(lock); } catch { /* fail closed on next access */ } };
+    this.#active = true;
+    const release = () => { this.#active = false; try { unlinkSync(lock); } catch { /* fail closed on next access */ } };
     try {
       this._reload();
-      const result = transaction.run(context, fn);
+      const result = fn();
       if (result && typeof result.then === 'function') return result.finally(release);
       release();
       return result;

@@ -10,7 +10,7 @@ export const MIME_LIMITS = Object.freeze({
   'image/png': 2 * 1024 * 1024,
   'image/jpeg': 2 * 1024 * 1024
 });
-const STAGING_TTL_MS = 86_400_000;
+export const STAGING_TTL_MS = 86_400_000;
 const DRAFT_TTL_MS = 86_400_000;
 export const PREPARED_TTL_MS = 86_400_000;
 const SNAPSHOT_TTL_MS = 600_000;
@@ -59,7 +59,12 @@ export function composerDeadline(reauthorize = () => {}) {
       return value;
     } finally { clearTimeout(timer); }
   }
-  return { check, read };
+  const guards = [];
+  return {
+    check, read,
+    guardCommit: guard => guards.push(guard),
+    checkCommit() { check(); for (const guard of guards) guard(); }
+  };
 }
 
 export function digest(bytes) { return createHash('sha256').update(bytes).digest('hex'); }
@@ -227,7 +232,7 @@ export class ComposerService {
     // Events are retained while snapshots may refer to their boundary.
   }
 
-  stage(auth, input, liveID) {
+  stage(auth, input, liveID, deadline) {
     const { bytes, filenameBytes } = validateStageInput(auth, input);
     const { filename, mime, content_base64 } = input;
     this._collectExpired();
@@ -235,12 +240,15 @@ export class ComposerService {
     if (used + bytes.byteLength > 4 * 1024 * 1024) fail('ERR_BUDGET', 'Staging excede 4 MiB.');
     const kind = mime.startsWith('image/') ? 'image' : 'file';
     const reference = { reference_id: this.id(), kind, sha256: digest(bytes), size_bytes: bytes.byteLength, trust: 'untrusted_content' };
+    deadline?.checkCommit();
     this.state.staging.push({ owner: ownerKey(auth), ...(liveID === undefined ? {} : { live_id: liveID }), filename, filename_bytes: filenameBytes, mime, reference, content_base64, created_at_ms: this.now(), expires_at_ms: this.now() + STAGING_TTL_MS });
     this._persist();
     return { reference };
   }
 
-  saveDraft(auth, draft) {
+  saveDraft(auth, draft) { return this.#saveDraft(auth, draft); }
+
+  #saveDraft(auth, draft) {
     validateAuth(auth, 'context.read');
     if (!isPlainObject(draft) || Object.keys(draft).some((key) => !['draft_id', 'thread_id', 'text', 'references', 'revision'].includes(key))) fail('ERR_INVALID', 'Draft inválido.');
     if (!UUID.test(draft.draft_id ?? '') || draft.thread_id !== auth.thread_id || !Number.isSafeInteger(draft.revision) || draft.revision < 0 || draft.revision === Number.MAX_SAFE_INTEGER) fail('ERR_INVALID', 'Identidade ou revisão do draft inválida.');
@@ -265,7 +273,9 @@ export class ComposerService {
     return { draft_id: draft.draft_id, revision };
   }
 
-  getDraft(auth, draftId) {
+  getDraft(auth, draftId) { return this.#getDraft(auth, draftId); }
+
+  #getDraft(auth, draftId) {
     validateAuth(auth);
     if (!UUID.test(draftId ?? '')) fail('ERR_INVALID', 'draft_id inválido.');
     this._collectExpired();
@@ -419,11 +429,11 @@ export class ComposerService {
   }
 
   removeReference(auth, draftId, referenceId, expectedRevision) {
-    const draft = this.getDraft(auth, draftId);
+    const draft = this.#getDraft(auth, draftId);
     if (draft.revision !== expectedRevision) fail('ERR_CONTEXT_STALE', 'A revisão do draft mudou.');
     const references = draft.references.filter((reference) => reference.reference_id !== referenceId);
     if (references.length === draft.references.length) fail('ERR_INVALID', 'Referência não pertence ao draft.');
-    return this.saveDraft(auth, { ...draft, references, revision: expectedRevision });
+    return this.#saveDraft(auth, { ...draft, references, revision: expectedRevision });
   }
 
 

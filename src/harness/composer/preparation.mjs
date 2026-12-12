@@ -15,6 +15,12 @@ export class ComposerPreparationService extends ComposerService {
     if (!draft) fail('ERR_CONTEXT_STALE', 'Draft indisponível ou expirado.');
     if (draft.text !== input.text || input.references.some((reference) => !draft.references.some((saved) => JSON.stringify(saved) === JSON.stringify(reference)))) fail('ERR_CONTEXT_STALE', 'O draft mudou desde a última revisão salva.');
 
+    const revision = draft.revision;
+    deadline.guardCommit(() => {
+      if (draft.expires_at_ms <= this.now() || draft.revision !== revision || !this.state.drafts.includes(draft)) {
+        fail('ERR_CONTEXT_STALE', 'O draft mudou durante a preparação.');
+      }
+    });
     const segments = [];
     const manifest = [];
     let includedBytes = textBytes;
@@ -24,6 +30,9 @@ export class ComposerPreparationService extends ComposerService {
       let mime;
       if (stagedById.has(reference.reference_id)) {
         const staged = stagedById.get(reference.reference_id);
+        deadline.guardCommit(() => {
+          if (staged.expires_at_ms <= this.now()) fail('ERR_CONTEXT_STALE', 'Anexo expirado.');
+        });
         bytes = Buffer.from(staged.content_base64, 'base64');
         mime = staged.mime;
         if (Object.hasOwn(staged, 'live_id')) {
@@ -52,7 +61,7 @@ export class ComposerPreparationService extends ComposerService {
               bytes = bytes.subarray(source.start_byte, source.end_byte);
             }
             mime = reference.kind === 'image' ? 'image/png' : 'text/plain';
-          } else if (this.sourceResolver) resolved = await deadline.read(signal => this.sourceResolver(structuredClone(reference), structuredClone(auth), { signal }));
+          } else if (this.sourceResolver && reference.kind === 'quote' && reference.message_id) resolved = await deadline.read(signal => this.sourceResolver(structuredClone(reference), structuredClone(auth), { signal }));
           else fail('ERR_CONTEXT_STALE', 'A fonte selecionada não está disponível.');
           if (resolved !== undefined) {
             bytes = Buffer.from(resolved.bytes ?? []);
@@ -82,7 +91,7 @@ export class ComposerPreparationService extends ComposerService {
       included_bytes: includedBytes, created_at_ms: this.now(), expires_at_ms: this.now() + PREPARED_TTL_MS,
       pins: [], owner: key
     };
-    deadline.check();
+    deadline.checkCommit();
     this.state.prepared.push(prepared);
     this._persist();
     return { prepared_id: prepared.prepared_id, manifest: structuredClone(manifest), included_bytes: includedBytes, manifest_sha256: manifestSha256, expires_at_ms: prepared.expires_at_ms };
