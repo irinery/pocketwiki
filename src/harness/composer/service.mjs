@@ -33,6 +33,35 @@ export class ComposerError extends Error {
 }
 
 export function fail(code, message) { throw new ComposerError(code, message); }
+// One monotonic budget for all external reads of a single operation. Never
+// race a store commit against a timer: late writes must not outlive its lock.
+export function composerDeadline(reauthorize = () => {}) {
+  const end = performance.now() + 30_000;
+  const timeout = () => new ComposerError('ERR_TIMEOUT', 'Prazo do Composer excedido.');
+  function check() {
+    if (performance.now() >= end) throw timeout();
+    reauthorize();
+  }
+  async function read(start) {
+    check();
+    const controller = new AbortController();
+    let timer;
+    const expired = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        const error = timeout();
+        reject(error);
+        controller.abort(error);
+      }, Math.ceil(end - performance.now()));
+    });
+    try {
+      const value = await Promise.race([start(controller.signal), expired]);
+      check();
+      return value;
+    } finally { clearTimeout(timer); }
+  }
+  return { check, read };
+}
+
 export function digest(bytes) { return createHash('sha256').update(bytes).digest('hex'); }
 function bytesOf(value) { return Buffer.from(value, 'utf8'); }
 export function ownerKey(auth) { return `${auth.principal_id}:${auth.environment_id}:${auth.thread_id}`; }
@@ -227,13 +256,14 @@ export class ComposerService {
     return structuredClone(draft);
   }
 
-  snapshot(auth, { cursor, page_size = 100 } = {}) {
+  snapshot(auth, { cursor, page_size } = {}) {
     validateAuth(auth);
-    if (!Number.isSafeInteger(page_size) || page_size < 1 || page_size > 100) fail('ERR_INVALID', 'page_size fora do limite.');
+    if (page_size !== undefined && (!Number.isSafeInteger(page_size) || page_size < 1 || page_size > 100)) fail('ERR_INVALID', 'page_size fora do limite.');
     this._collectExpired();
     const owner = ownerKey(auth);
     let snapshot;
     let offset = 0;
+    let changed = false;
     if (cursor !== undefined) {
       if (typeof cursor !== 'string' || !UUID.test(cursor)) fail('ERR_INVALID', 'Cursor inválido.');
       snapshot = this.state.snapshots.find((item) => item.owner === owner && item.cursors[cursor] !== undefined);
@@ -242,14 +272,15 @@ export class ComposerService {
     } else {
       const drafts = this.state.drafts.filter((item) => item.owner === owner).sort((a, b) => a.draft_id.localeCompare(b.draft_id)).map(({ owner: _owner, expires_at_ms: _expires, ...draft }) => structuredClone(draft));
       const counter = this.state.counters.find((item) => item.owner === owner) ?? { revision: 0, sequence: 0 };
-      snapshot = { snapshot_id: this.id(), owner, revision: counter.revision, as_of_seq: counter.sequence, expires_at_ms: this.now() + SNAPSHOT_TTL_MS, page_size, drafts, cursors: {} };
+      snapshot = { snapshot_id: this.id(), owner, revision: counter.revision, as_of_seq: counter.sequence, expires_at_ms: this.now() + SNAPSHOT_TTL_MS, page_size: page_size ?? 100, drafts, cursors: {} };
       this.state.snapshots.push(snapshot);
+      changed = true;
     }
-    if (snapshot.page_size !== page_size) fail('ERR_INVALID', 'page_size mudou durante a paginação.');
+    if (page_size !== undefined && snapshot.page_size !== page_size) fail('ERR_INVALID', 'page_size mudou durante a paginação.');
     const drafts = [];
     // Reserve space for envelope and cursor; never split an entity.
     let pageBytes = 1024;
-    for (const draft of snapshot.drafts.slice(offset, offset + page_size)) {
+    for (const draft of snapshot.drafts.slice(offset, offset + snapshot.page_size)) {
       const entityBytes = Buffer.byteLength(JSON.stringify(draft)) + 1;
       if (pageBytes + entityBytes > 4 * 1024 * 1024) break;
       drafts.push(draft);
@@ -257,11 +288,16 @@ export class ComposerService {
     }
     if (!drafts.length && offset < snapshot.drafts.length) fail('ERR_INVALID', 'Entidade excede o limite da página.');
     let next_cursor;
-    if (offset + drafts.length < snapshot.drafts.length) {
-      next_cursor = this.id();
-      snapshot.cursors[next_cursor] = offset + drafts.length;
+    const nextOffset = offset + drafts.length;
+    if (nextOffset < snapshot.drafts.length) {
+      next_cursor = Object.keys(snapshot.cursors).find((key) => snapshot.cursors[key] === nextOffset);
+      if (!next_cursor) {
+        next_cursor = this.id();
+        snapshot.cursors[next_cursor] = nextOffset;
+        changed = true;
+      }
     }
-    this._persist();
+    if (changed) this._persist();
     return { snapshot_id: snapshot.snapshot_id, revision: snapshot.revision, as_of_seq: snapshot.as_of_seq, drafts, ...(next_cursor ? { next_cursor } : {}) };
   }
 
@@ -349,10 +385,10 @@ export class ComposerService {
     return fd;
   }
 
-  async _readHostWiki(auth, relativePath) {
+  async _readHostWiki(auth, relativePath, deadline = composerDeadline()) {
     if (!this.wikiSource) fail('ERR_UNAVAILABLE', 'Fonte wiki do host indisponível.');
     let resolved;
-    try { resolved = await this.wikiSource.readFile(structuredClone(auth), relativePath); }
+    try { resolved = await deadline.read(signal => this.wikiSource.readFile(structuredClone(auth), relativePath, { signal })); }
     catch (error) {
       if (error instanceof ComposerError) throw error;
       fail('ERR_UNAVAILABLE', 'Fonte wiki do host indisponível.');

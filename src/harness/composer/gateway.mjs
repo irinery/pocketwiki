@@ -2,7 +2,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fstatSync } from 'node:fs';
 import { validateAgainst, validateOperationInput } from '../contracts/validate.mjs';
-import { UUID, MIME_LIMITS, ComposerError, canonicalJSON, digest, fail, isPlainObject, ownerKey, validateAuth, validateString, validateStageInput } from './service.mjs';
+import { UUID, MIME_LIMITS, ComposerError, composerDeadline, canonicalJSON, digest, fail, isPlainObject, ownerKey, validateAuth, validateString, validateStageInput } from './service.mjs';
 
 const AUDIENCE = 'pocketwiki.context.v1';
 const boundPolicies = new WeakMap();
@@ -43,7 +43,7 @@ export class ComposerPolicy {
     const grant = token && typeof token === 'object' ? this.#objects.get(token) : null;
     if (!grant || grant.owner !== ownerKey(auth) || grant.handle.fd !== grant.fd) fail('ERR_FORBIDDEN', 'Objeto não concedido.');
   }
-  async captureObject(auth, token) {
+  async captureObject(auth, token, deadline = composerDeadline()) {
     validateAuth(auth);
     this.authorize(auth);
     const grant = token && typeof token === 'object' ? this.#objects.get(token) : null;
@@ -56,19 +56,19 @@ export class ComposerPolicy {
     let before, after, bytes;
     try {
       check();
-      before = await grant.handle.stat({ bigint: true });
+      before = await deadline.read(() => grant.handle.stat({ bigint: true }));
       check();
       if (!before.isFile() || before.dev !== grant.dev || before.ino !== grant.ino || before.size > BigInt(grant.max_bytes)) fail('ERR_CONTEXT_STALE', 'Objeto concedido mudou.');
       const buffer = Buffer.alloc(Number(before.size));
       let offset = 0;
       while (offset < buffer.length) {
-        const { bytesRead } = await grant.handle.read(buffer, offset, buffer.length - offset, offset);
+        const { bytesRead } = await deadline.read(() => grant.handle.read(buffer, offset, buffer.length - offset, offset));
         check();
         if (!Number.isSafeInteger(bytesRead) || bytesRead < 0 || bytesRead > buffer.length - offset) fail('ERR_CONTEXT_STALE', 'Leitura inválida do objeto.');
         if (bytesRead === 0) break;
         offset += bytesRead;
       }
-      after = await grant.handle.stat({ bigint: true });
+      after = await deadline.read(() => grant.handle.stat({ bigint: true }));
       check();
       if (grant.handle.fd !== grant.fd || !after.isFile() || after.dev !== before.dev || after.ino !== before.ino || after.size !== before.size || after.mtimeNs !== before.mtimeNs || after.ctimeNs !== before.ctimeNs || offset !== Number(after.size) || offset > grant.max_bytes) fail('ERR_CONTEXT_STALE', 'Objeto concedido mudou durante a captura.');
       bytes = buffer.subarray(0, offset);
@@ -120,6 +120,9 @@ export class ComposerGateway {
     this.#policy.authorize(identity);
     return identity;
   }
+  #recheck(bearer, thread_id, identity) {
+    if (ownerKey(this.#authenticate(bearer, thread_id)) !== ownerKey(identity)) fail('ERR_FORBIDDEN', 'Identidade alterada.');
+  }
   // verifyAccepted is a trusted Kernel port; it receives no client payload and
   // returns authoritative receipt metadata for this identity and command ID.
   async executeAccepted({ bearer, thread_id, command }) {
@@ -127,24 +130,35 @@ export class ComposerGateway {
     if (!validateAgainst('command', command).valid || command.operation !== 'composer.prepare') fail('ERR_INVALID', 'Comando inválido.');
     if (command.environment_id !== identity.environment_id || command.input.thread_id !== thread_id) fail('ERR_FORBIDDEN', 'Identidade do comando divergente.');
     if (!this.#verifyAccepted) fail('ERR_UNAVAILABLE', 'Verificador de receipt indisponível.');
+    command = structuredClone(command);
+    const deadline = composerDeadline(() => this.#recheck(bearer, thread_id, identity));
     let receipt;
     try {
-      receipt = await this.#verifyAccepted(Object.freeze({ principal_id: identity.principal_id, environment_id: identity.environment_id, thread_id, command_id: command.command_id }));
-    } catch { fail('ERR_UNAVAILABLE', 'Verificação de receipt indisponível.'); }
+      const query = Object.freeze({ principal_id: identity.principal_id, environment_id: identity.environment_id, thread_id, command_id: command.command_id });
+      receipt = await deadline.read(signal => this.#verifyAccepted(query, { signal }));
+    } catch (error) {
+      if (error instanceof ComposerError && ['ERR_TIMEOUT', 'ERR_FORBIDDEN'].includes(error.code)) throw error;
+      fail('ERR_UNAVAILABLE', 'Verificação de receipt indisponível.');
+    }
     const fields = ['receipt_id', 'command_id', 'principal_id', 'environment_id', 'thread_id', 'operation', 'command_sha256', 'state'];
     const expectedHash = digest(Buffer.from(canonicalJSON(command), 'utf8'));
     if (!isPlainObject(receipt) || Object.keys(receipt).length !== fields.length || fields.some((field) => !Object.hasOwn(receipt, field)) || !UUID.test(receipt.receipt_id ?? '') || receipt.command_id !== command.command_id || receipt.principal_id !== identity.principal_id || receipt.environment_id !== identity.environment_id || receipt.thread_id !== thread_id || receipt.operation !== command.operation || receipt.command_sha256 !== expectedHash || !['accepted', 'pending'].includes(receipt.state)) fail('ERR_FORBIDDEN', 'Receipt não autoriza esta intenção.');
-    return this.#service.executeCommand(identity, command);
+    const result = await this.#service.executeCommand(identity, command, deadline);
+    this.#recheck(bearer, thread_id, identity);
+    return result;
   }
   // Picker methods are private host ports, not registered wire operations.
   async previewFile({ bearer, thread_id, root, relative_path, kind }) {
     const identity = this.#authenticate(bearer, thread_id);
-    return this.#service.previewFile(identity, { root, relative_path, kind });
+    const result = await this.#service.previewFile(identity, { root, relative_path, kind });
+    this.#recheck(bearer, thread_id, identity);
+    return result;
   }
   // Private host port: grant is an in-process capability, never JSON input.
   async stageGranted({ bearer, thread_id, grant }) {
     const identity = this.#authenticate(bearer, thread_id);
-    const captured = await this.#policy.captureObject(identity, grant);
+    const deadline = composerDeadline(() => this.#recheck(bearer, thread_id, identity));
+    const captured = await this.#policy.captureObject(identity, grant, deadline);
     const current = this.#authenticate(bearer, thread_id);
     if (ownerKey(current) !== ownerKey(identity)) fail('ERR_FORBIDDEN', 'Identidade alterada.');
     this.#policy.assertObject(current, grant);
@@ -186,15 +200,33 @@ export class ComposerGateway {
     this.#pendingUpload = null;
     clearTimeout(this.#pendingTimer);
     this.#pendingTimer = null;
-    return this.#service.stage(identity, pending.stageInput);
+    const result = await this.#service.stage(identity, pending.stageInput);
+    this.#recheck(bearer, thread_id, identity);
+    return result;
   }
   async previewQuote({ bearer, thread_id, root, relative_path, start_byte, end_byte }) {
     const identity = this.#authenticate(bearer, thread_id);
-    return this.#service.previewQuote(identity, { root, relative_path, start_byte, end_byte });
+    const result = await this.#service.previewQuote(identity, { root, relative_path, start_byte, end_byte });
+    this.#recheck(bearer, thread_id, identity);
+    return result;
   }
   async readQuote({ bearer, thread_id, reference_id }) {
     const identity = this.#authenticate(bearer, thread_id);
-    return this.#service.readQuote(identity, reference_id);
+    const result = await this.#service.readQuote(identity, reference_id);
+    this.#recheck(bearer, thread_id, identity);
+    return result;
+  }
+  async snapshot({ bearer, thread_id, cursor, page_size }) {
+    const identity = this.#authenticate(bearer, thread_id);
+    const result = await this.#service.snapshot(identity, { cursor, page_size });
+    this.#recheck(bearer, thread_id, identity);
+    return result;
+  }
+  async eventsSince({ bearer, thread_id, after_seq }) {
+    const identity = this.#authenticate(bearer, thread_id);
+    const result = await this.#service.eventsSince(identity, after_seq);
+    this.#recheck(bearer, thread_id, identity);
+    return result;
   }
   async callLocal({ bearer, thread_id, operation, input }) {
     const identity = this.#authenticate(bearer, thread_id);
@@ -205,6 +237,8 @@ export class ComposerGateway {
       'composer.resolve': () => this.#service.resolve({ ...identity, delegated_identity: identity }, input)
     };
     if (!Object.hasOwn(operations, operation) || !validateOperationInput(operation, input).valid) fail('ERR_INVALID', 'Operação local inválida.');
-    return operations[operation]();
+    const result = await operations[operation]();
+    this.#recheck(bearer, thread_id, identity);
+    return result;
   }
 }

@@ -5,10 +5,10 @@ import { canonicalJSON, digest, fail, ownerKey, validateAuth } from './service.m
 // Idempotent domain handler called only after Kernel has accepted the command.
 // Kernel remains the authority for aggregate revision, receipt and outbox.
 export class ComposerCommandService extends ComposerContextService {
-  async executeCommand(auth, command) {
+  async executeCommand(auth, command, deadline) {
     validateAuth(auth);
     const operations = {
-      'composer.prepare': () => this.prepare(auth, command.input)
+      'composer.prepare': () => this.prepare(auth, command.input, deadline)
     };
     if (!validateAgainst('command', command).valid || !Object.hasOwn(operations, command.operation)) fail('ERR_INVALID', 'Comando inválido.');
     if (command.environment_id !== auth.environment_id) fail('ERR_FORBIDDEN', 'Environment divergente.');
@@ -23,6 +23,7 @@ export class ComposerCommandService extends ComposerContextService {
     this.deferPersist = true;
     try {
       const result = await operations[command.operation]();
+      deadline?.check();
       this.state.commands.push({ command_id: command.command_id, owner, hash: commandHash, result: structuredClone(result) });
       this.deferPersist = false;
       this._persist();

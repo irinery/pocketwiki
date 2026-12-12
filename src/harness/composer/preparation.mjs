@@ -1,7 +1,7 @@
-import { ComposerError, ComposerService, canonicalJSON, digest, fail, isPlainObject, MIME_LIMITS, ownerKey, PREPARED_TTL_MS, readAuthorizedFile, UUID, validateAuth, validateReference, validateString } from './service.mjs';
+import { ComposerError, ComposerService, composerDeadline, canonicalJSON, digest, fail, isPlainObject, MIME_LIMITS, ownerKey, PREPARED_TTL_MS, readAuthorizedFile, UUID, validateAuth, validateReference, validateString } from './service.mjs';
 
 export class ComposerPreparationService extends ComposerService {
-  async prepare(auth, input) {
+  async prepare(auth, input, deadline = composerDeadline()) {
     validateAuth(auth);
     if (!isPlainObject(input) || Object.keys(input).some((key) => !['thread_id', 'draft_id', 'text', 'references', 'context_budget_bytes'].includes(key))) fail('ERR_INVALID', 'Entrada de prepare inválida.');
     if (input.thread_id !== auth.thread_id || !UUID.test(input.draft_id ?? '') || !Array.isArray(input.references) || input.references.length > 20) fail('ERR_INVALID', 'Identidade ou referências inválidas.');
@@ -31,7 +31,7 @@ export class ComposerPreparationService extends ComposerService {
         try {
           const source = this.state.sources.find((item) => item.owner === key && item.reference_id === reference.reference_id);
           if (source?.host_snapshot && reference.relative_path) {
-            const resolved = await this._readHostWiki(auth, reference.relative_path);
+            const resolved = await this._readHostWiki(auth, reference.relative_path, deadline);
             bytes = Buffer.from(resolved.bytes);
             mime = resolved.mime;
             if (source.source_sha256 !== undefined) {
@@ -47,7 +47,7 @@ export class ComposerPreparationService extends ComposerService {
               bytes = bytes.subarray(source.start_byte, source.end_byte);
             }
             mime = reference.kind === 'image' ? 'image/png' : 'text/plain';
-          } else if (this.sourceResolver) resolved = await this.sourceResolver(structuredClone(reference), structuredClone(auth));
+          } else if (this.sourceResolver) resolved = await deadline.read(signal => this.sourceResolver(structuredClone(reference), structuredClone(auth), { signal }));
           else fail('ERR_CONTEXT_STALE', 'A fonte selecionada não está disponível.');
           if (resolved !== undefined) {
             bytes = Buffer.from(resolved.bytes ?? []);
@@ -59,7 +59,7 @@ export class ComposerPreparationService extends ComposerService {
           fail('ERR_CONTEXT_STALE', 'A fonte selecionada não pôde ser lida.');
         }
       }
-      if (bytes.byteLength !== reference.size_bytes || digest(bytes) !== reference.sha256) fail('ERR_CONTEXT_STALE', 'A fonte mudou desde o preview.');
+      if (!bytes || bytes.byteLength !== reference.size_bytes || digest(bytes) !== reference.sha256) fail('ERR_CONTEXT_STALE', 'A fonte mudou desde o preview.');
       if (!Object.hasOwn(MIME_LIMITS, mime) || bytes.byteLength > MIME_LIMITS[mime]) fail('ERR_UNSUPPORTED', 'MIME ou tamanho não permitido para esta referência.');
       if (!mime.startsWith('image/')) {
         const text = bytes.toString('utf8');
@@ -77,6 +77,7 @@ export class ComposerPreparationService extends ComposerService {
       included_bytes: includedBytes, created_at_ms: this.now(), expires_at_ms: this.now() + PREPARED_TTL_MS,
       pins: [], owner: key
     };
+    deadline.check();
     this.state.prepared.push(prepared);
     this._persist();
     return { prepared_id: prepared.prepared_id, manifest: structuredClone(manifest), included_bytes: includedBytes, manifest_sha256: manifestSha256, expires_at_ms: prepared.expires_at_ms };

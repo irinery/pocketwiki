@@ -18,11 +18,11 @@ function validateRelativePath(value) {
 export function createComposerWikiSource({ snapshotFor }) {
   if (typeof snapshotFor !== 'function') throw new TypeError('Wiki snapshot provider is required');
   return Object.freeze({
-    async readFile(auth, requestedPath) {
+    async readFile(auth, requestedPath, { signal } = {}) {
       validateAuth(auth);
       const relativePath = validateRelativePath(requestedPath);
       let snapshot;
-      try { snapshot = await snapshotFor(structuredClone(auth)); }
+      try { snapshot = await snapshotFor(structuredClone(auth), { signal }); }
       catch { fail('ERR_UNAVAILABLE', 'Snapshot da wiki indisponível.'); }
       if (snapshot?.loaded_in_memory !== true || !snapshot.available || !Array.isArray(snapshot.files)) fail('ERR_UNAVAILABLE', 'A origem não é um snapshot carregado pelo host.');
       const matches = snapshot.files.filter((file) => file?.path === relativePath && typeof file.content === 'string');
