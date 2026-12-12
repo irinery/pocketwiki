@@ -14,15 +14,23 @@ const scenarios = ['wiki-ledger-process', 'live-object-ledger', 'retention-proje
 export async function runComposerService({ root, kernelRoot, artifactDir, tempHome, identity, deadline }) {
   const home = path.join(tempHome, 'composer');
   await mkdir(home, { mode: 0o700 });
-  const env = { ...isolatedEnvironment(home), TMPDIR: home, GOWORK: 'off', GOENV: 'off' };
+  const env = { ...isolatedEnvironment(home), TMPDIR: home };
+  // Use explicitly provisioned caches. No network fallback, user GOENV,
+  // workspace override or ambient credentials in the build or test process.
+  const { GOMODCACHE, GOCACHE } = process.env;
+  if (![GOMODCACHE, GOCACHE].every(cache => cache && path.isAbsolute(cache))) {
+    throw new Error('SERVICE-0005: informe GOMODCACHE e GOCACHE locais por caminho absoluto');
+  }
+  const buildEnv = { ...env, GOMODCACHE, GOCACHE, GOWORK: 'off', GOENV: 'off',
+    GOTOOLCHAIN: 'go1.26.0', GOPROXY: 'off', GOVCS: '*:off', GOTELEMETRY: 'off' };
   const nonce = randomBytes(16).toString('hex');
-  const kernel = await exportGitSnapshot(kernelRoot, identity.pocketkernel_sha, path.join(home, 'kernel'));
-  const wiki = await exportGitSnapshot(root, identity.pocketwiki_sha, path.join(home, 'wiki'));
+  const kernel = await exportGitSnapshot(kernelRoot, identity.pocketkernel_sha, path.join(home, 'kernel'), deadline);
+  const wiki = await exportGitSnapshot(root, identity.pocketwiki_sha, path.join(home, 'wiki'), deadline);
   const executable = path.join(home, 'composer-receipt-host');
   const build = await runWithinDeadline('go', ['build', '-mod=readonly', '-buildvcs=true', '-o', executable,
-    './harness/ledger/testdata/composer-receipt-host'], { env, cwd: kernel }, deadline);
+    './harness/ledger/testdata/composer-receipt-host'], { env: buildEnv, cwd: kernel }, deadline);
   if (build.status !== 0) throw new Error('SERVICE-0005: build do ledger indisponível');
-  const version = await runWithinDeadline('go', ['version', '-m', executable], { env, cwd: kernel }, deadline);
+  const version = await runWithinDeadline('go', ['version', '-m', executable], { env: buildEnv, cwd: kernel }, deadline);
   const fields = version.stdout?.split('\n').map(field => field.trim());
   if (version.status !== 0 || !fields.includes('build\tvcs.revision=' + identity.pocketkernel_sha) ||
       !fields.includes('build\tvcs.modified=false')) throw new Error('SERVICE-0005: identidade do ledger divergente');

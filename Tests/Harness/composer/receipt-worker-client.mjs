@@ -21,6 +21,16 @@ export function startReceiptWorker({ executable, databasePath, identity, timeout
   let nextID = 0;
   const pending = new Map();
   let terminalError;
+  let closing = false;
+  const stopped = new Promise(resolve => {
+    child.once('close', (code, signal) => {
+      if (!closing || code !== 0 || signal !== null || pending.size) terminalError ??= new Error('Receipt worker stopped unexpectedly');
+      for (const item of pending.values()) { clearTimeout(item.timer); item.reject(terminalError); }
+      pending.clear();
+      resolve();
+    });
+  });
+  child.stdin.on('error', () => { terminalError ??= new Error('Receipt worker input unavailable'); });
   lines.on('line', (line) => {
     let response;
     try { response = JSON.parse(line); } catch { terminalError = new Error('Invalid receipt worker response'); }
@@ -36,15 +46,10 @@ export function startReceiptWorker({ executable, databasePath, identity, timeout
     for (const item of pending.values()) { clearTimeout(item.timer); item.reject(terminalError); }
     pending.clear();
   });
-  child.once('error', (error) => { terminalError = error; });
-  child.once('close', (code) => {
-    terminalError ??= new Error(`Receipt worker exited (${code})`);
-    for (const item of pending.values()) { clearTimeout(item.timer); item.reject(terminalError); }
-    pending.clear();
-  });
+  child.once('error', () => { terminalError ??= new Error('Receipt worker unavailable'); });
 
   function rpc(op, fields) {
-    if (terminalError) return Promise.reject(terminalError);
+    if (terminalError || closing) return Promise.reject(terminalError ?? new Error('Receipt worker closing'));
     const id = ++nextID;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -78,13 +83,16 @@ export function startReceiptWorker({ executable, databasePath, identity, timeout
       return rpc('verify', query);
     },
     async close() {
-      child.stdin.end();
-      if (child.exitCode !== null) return;
-      await new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('Receipt worker did not close')), timeoutMs);
-        child.once('close', () => { clearTimeout(timer); resolve(); });
-        child.once('error', (error) => { clearTimeout(timer); reject(error); });
-      });
+      if (!closing) {
+        closing = true;
+        child.stdin.end();
+      }
+      const timer = setTimeout(() => {
+        terminalError ??= new Error('Receipt worker did not close');
+        child.kill('SIGKILL');
+      }, timeoutMs);
+      try { await stopped; } finally { clearTimeout(timer); }
+      if (terminalError) throw terminalError;
     }
   };
 }

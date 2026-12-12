@@ -33,8 +33,10 @@ export function runWithinDeadline(binary, args, options, deadline, cap = 180_000
     let stderr = '';
     let error;
     let exceeded = false;
+    let received = 0;
     const limit = options.maxBuffer || 10 * 1024 * 1024;
     function kill() {
+      if (!child.pid) return;
       try { killProcessTree(child.pid, snapshotProcesses); } catch (cleanupError) {
         error = new Error('deadline exceeded; cleanup failed: ' + cleanupError.message);
         error.code = 'ETIMEDOUT';
@@ -48,6 +50,7 @@ export function runWithinDeadline(binary, args, options, deadline, cap = 180_000
       if (error) return;
       if (observation !== undefined || Buffer.byteLength(JSON.stringify(message)) > 16_384) {
         error = new Error('invalid scenario IPC');
+        kill();
         return;
       }
       observation = message;
@@ -59,14 +62,17 @@ export function runWithinDeadline(binary, args, options, deadline, cap = 180_000
     }, timeLeft);
     for (const [stream, name] of [[child.stdout, 'stdout'], [child.stderr, 'stderr']]) {
       stream.setEncoding('utf8').on('data', (chunk) => {
-        if (name === 'stdout') stdout += chunk; else stderr += chunk;
-        if (Buffer.byteLength(stdout) + Buffer.byteLength(stderr) > limit && !error) {
+        if (error) return;
+        received += Buffer.byteLength(chunk);
+        if (received > limit) {
           error = new Error('process output exceeds maxBuffer');
           kill();
+          return;
         }
+        if (name === 'stdout') stdout += chunk; else stderr += chunk;
       });
     }
-    child.once('error', (err) => { error = err; });
+    child.once('error', (err) => { error ??= err; });
     child.once('close', (status) => {
       clearTimeout(timer);
       if (oneIPCMessage && observation === undefined && !error) error = new Error('missing scenario IPC');

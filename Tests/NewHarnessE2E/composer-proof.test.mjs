@@ -9,7 +9,9 @@ const quote = 'ea4ffee6aea86e0baff85d624c4eed0d0bda90ee91d65775834fe0528486fd1c'
 const original = '59d1603df51c380b4ebe41250b0b08586015eae38a1f8f2d6d1791003595ece5';
 const observations = [
   { type: 'composer-wiki-ledger', version: 1, cases: {
-    '01-01': { execute_status: 200, resolve_status: 200, tampered_status: 403, source_hashes: [page, quote],
+    '01-01': { execute_status: 200, resolve_status: 200, tampered_status: 403,
+      manifest_sha256: '9015341600c9e9a8463ab63c7bb432f7c273f164c27e6d1b6e49d353c1a505d6',
+      source_path_hashes: Array(2).fill('a47f7a4bdf58e53d5adcd111c4b150e8da5e465e91aeafaf4b7936be61e62548'), source_hashes: [page, quote],
       segment_hashes: [page, quote], segment_sizes: [982, 15] },
     '01-03': { budget_bytes: 1024, included_bytes: 1024, above_budget_bytes: 1025, above_budget_status: 422,
       above_budget_code: 'ERR_BUDGET', quote_start_byte: 15, quote_end_byte: 30, page_bytes: 982, quote_bytes: 15 }
@@ -71,4 +73,22 @@ test('canal do executor exige um único envio IPC e processo bem sucedido', asyn
   for (const script of ['', 'process.send(1);process.send(2)', 'process.send("a".repeat(16385))', 'process.send(1);process.exitCode=1']) {
     assert.notEqual((await run(script)).status, 0);
   }
+});
+
+test('IPC inválido encerra o produtor sem acumular os logs posteriores', async () => {
+  const result = await runWithinDeadline(process.execPath, ['-e',
+    'process.send(1); process.send(2); setInterval(() => process.stdout.write("X".repeat(8192)), 100)'],
+    { oneIPCMessage: true, maxBuffer: 1024 }, Date.now() + 5000);
+  assert.equal(result.status, null);
+  assert.match(result.error.message, /invalid scenario IPC/);
+  assert.ok(Buffer.byteLength(result.stdout) <= 1024);
+});
+
+test('encerramento com falha do processo de receipts invalida o resultado mesmo sem RPC pendente', async () => {
+  const { startReceiptWorker } = await import('../Harness/composer/receipt-worker-client.mjs');
+  const id = '11111111-1111-4111-8111-111111111111';
+  const worker = startReceiptWorker({ executable: '/usr/bin/false', databasePath: '/unused',
+    identity: { principal_id: id, thread_id: id, environment_id: id } });
+  await assert.rejects(worker.close(), /Receipt worker/);
+  await assert.rejects(worker.close(), /Receipt worker/);
 });

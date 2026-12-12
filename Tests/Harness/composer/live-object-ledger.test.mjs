@@ -91,8 +91,11 @@ test('01-02 e 01-04: fonte viva autorizada, ledger e HTTP privado', { timeout: 4
     assert.equal(resolved.status, 200);
     assert.equal(resolved.body.context.segments[0].trust, 'untrusted_content');
     assert.deepEqual(Buffer.from(resolved.body.context.segments[0].content_base64, 'base64'), original);
-    await handle.write(changed, 0, changed.length, 0);
+    const { bytesWritten } = await handle.write(changed, 0, changed.length, 0);
+    assert.equal(bytesWritten, changed.length);
     await handle.sync();
+    const actual = await handle.readFile();
+    assert.deepEqual(actual, changed);
     const staleResult = await post('execute', 'command', stale);
     assert.equal(staleResult.status, 409);
     assert.equal(staleResult.body.code, 'ERR_CONTEXT_STALE');
@@ -104,7 +107,7 @@ test('01-02 e 01-04: fonte viva autorizada, ledger e HTTP privado', { timeout: 4
     if (typeof process.send === 'function') process.send({
       type: 'composer-live-object-ledger', version: 1,
       cases: {
-        '01-02': { stale_status: staleResult.status, stale_code: staleResult.body.code, original_sha256: hash(original), changed_sha256: hash(changed), original_bytes: original.length, changed_bytes: changed.length, reopened_revision: reopenedDraft.revision, commands_persisted: reopened.state.commands.length },
+        '01-02': { stale_status: staleResult.status, stale_code: staleResult.body.code, original_sha256: hash(original), changed_sha256: hash(actual), original_bytes: original.length, changed_bytes: actual.length, reopened_revision: reopenedDraft.revision, commands_persisted: reopened.state.commands.length },
         '01-04': { symlink_code: symlinkCode, forged_grant_code: forgedCode, unauthorized_code: unauthorizedCode, unauthorized_http_status: unauthorizedHTTP.status, execute_status: success.status, resolve_status: resolved.status, segment_sha256: resolved.body.context.segments[0].sha256, segment_trust: resolved.body.context.segments[0].trust }
       }
     });
