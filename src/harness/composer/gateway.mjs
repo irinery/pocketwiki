@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { matchLiveObject } from './live-object.mjs';
 import { randomUUID } from 'node:crypto';
 import { fstatSync } from 'node:fs';
 import { validateAgainst, validateOperationInput } from '../contracts/validate.mjs';
@@ -11,6 +12,7 @@ const boundPolicies = new WeakMap();
 export class ComposerPolicy {
   #grants;
   #objects = new WeakMap();
+  #live = new Map();
   constructor(grants) {
     if (!Array.isArray(grants)) throw new TypeError('Explicit grants are required');
     this.#grants = grants.map((grant) => {
@@ -36,7 +38,39 @@ export class ComposerPolicy {
     this.#objects.set(token, { owner: ownerKey(auth), handle, fd: handle.fd, dev: stat.dev, ino: stat.ino, filename, mime, max_bytes });
     return token;
   }
-  revokeObject(token) { if (token && typeof token === 'object') this.#objects.delete(token); }
+  // Host only. The selection owner retains both handles and must revoke the
+  // grant when the source is closed. No pathname supplied over HTTP is used.
+  grantLiveObject(auth, { root, relative_path, ...object }) {
+    this.rootHandle(auth, root);
+    if (typeof relative_path !== 'string' || path.basename(relative_path) !== object.filename) fail('ERR_INVALID', 'Nome da fonte divergente.');
+    const token = this.grantObject(auth, object);
+    const grant = this.#objects.get(token);
+    grant.live = { id: randomUUID(), root, relative_path };
+    this.#live.set(grant.live.id, token);
+    return token;
+  }
+  revokeObject(token) {
+    const grant = this.#objects.get(token);
+    if (grant?.live) this.#live.delete(grant.live.id);
+    this.#objects.delete(token);
+  }
+  async readLive(auth, id, helper, deadline) {
+    const token = this.#live.get(id);
+    if (!token) fail('ERR_CONTEXT_STALE', 'Seleção expirada. Selecione o arquivo novamente.');
+    return this.captureLive(auth, token, helper, deadline);
+  }
+  async captureLive(auth, token, helper, deadline) {
+    this.assertObject(auth, token);
+    const grant = this.#objects.get(token);
+    if (!grant.live) fail('ERR_FORBIDDEN', 'Fonte sem autorização para leitura ao vivo.');
+    const { id, root, relative_path } = grant.live;
+    const check = () => deadline.read(signal => matchLiveObject(helper, this.rootHandle(auth, root), grant.fd, relative_path, signal));
+    await check();
+    const captured = await this.captureObject(auth, token, deadline);
+    await check();
+    this.assertObject(auth, token);
+    return { ...captured, id };
+  }
   assertObject(auth, token) {
     validateAuth(auth);
     this.authorize(auth);
@@ -109,6 +143,7 @@ export class ComposerGateway {
     this.#policy = policy;
     if (verifyAccepted !== null && typeof verifyAccepted !== 'function') throw new TypeError('Receipt verifier must be a function');
     this.#verifyAccepted = verifyAccepted;
+    service.readLiveObject = (auth, id, deadline) => policy.readLive(auth, id, service.secureReaderPath, deadline);
     service.rootHandleFor = (auth, root) => policy.rootHandle(auth, root);
   }
   #authenticate(bearer, thread_id) {
@@ -155,6 +190,20 @@ export class ComposerGateway {
     return result;
   }
   // Private host port: grant is an in-process capability, never JSON input.
+  async stageLiveGranted({ bearer, thread_id, grant }) {
+    const identity = this.#authenticate(bearer, thread_id);
+    const deadline = composerDeadline(() => this.#recheck(bearer, thread_id, identity));
+    const source = await this.#policy.captureLive(identity, grant, this.#service.secureReaderPath, deadline);
+    deadline.check();
+    this.#policy.assertObject(identity, grant);
+    const content_base64 = source.bytes.toString('base64');
+    const staged = await this.#service.stage(identity, {
+      thread_id, filename: source.filename, mime: source.mime, content_base64
+    }, source.id);
+    this.#recheck(bearer, thread_id, identity);
+    this.#policy.assertObject(identity, grant);
+    return { reference: staged.reference, preview: { mime: source.mime, content_base64, trust: 'untrusted_content' } };
+  }
   async stageGranted({ bearer, thread_id, grant }) {
     const identity = this.#authenticate(bearer, thread_id);
     const deadline = composerDeadline(() => this.#recheck(bearer, thread_id, identity));

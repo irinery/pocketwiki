@@ -26,6 +26,11 @@ export class ComposerPreparationService extends ComposerService {
         const staged = stagedById.get(reference.reference_id);
         bytes = Buffer.from(staged.content_base64, 'base64');
         mime = staged.mime;
+        if (Object.hasOwn(staged, 'live_id')) {
+          if (!this.readLiveObject || !UUID.test(staged.live_id)) fail('ERR_CONTEXT_STALE', 'Seleção indisponível.');
+          const live = await this.readLiveObject(auth, staged.live_id, deadline);
+          if (live.mime !== mime || live.filename !== staged.filename || !live.bytes.equals(bytes)) fail('ERR_CONTEXT_STALE', 'Arquivo alterado após a prévia.');
+        }
       } else {
         let resolved;
         try {

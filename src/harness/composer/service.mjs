@@ -208,7 +208,7 @@ export class ComposerService {
     // Events are retained while snapshots may refer to their boundary.
   }
 
-  stage(auth, input) {
+  stage(auth, input, liveID) {
     const { bytes, filenameBytes } = validateStageInput(auth, input);
     const { filename, mime, content_base64 } = input;
     this._collectExpired();
@@ -216,7 +216,7 @@ export class ComposerService {
     if (used + bytes.byteLength > 4 * 1024 * 1024) fail('ERR_BUDGET', 'Staging excede 4 MiB.');
     const kind = mime.startsWith('image/') ? 'image' : 'file';
     const reference = { reference_id: this.id(), kind, sha256: digest(bytes), size_bytes: bytes.byteLength, trust: 'untrusted_content' };
-    this.state.staging.push({ owner: ownerKey(auth), filename, filename_bytes: filenameBytes, mime, reference, content_base64, created_at_ms: this.now(), expires_at_ms: this.now() + STAGING_TTL_MS });
+    this.state.staging.push({ owner: ownerKey(auth), ...(liveID === undefined ? {} : { live_id: liveID }), filename, filename_bytes: filenameBytes, mime, reference, content_base64, created_at_ms: this.now(), expires_at_ms: this.now() + STAGING_TTL_MS });
     this._persist();
     return { reference };
   }

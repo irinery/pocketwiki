@@ -23,9 +23,9 @@
 
 static int beneath(int dir, const char *path) {
 #if defined(__APPLE__) && defined(O_RESOLVE_BENEATH) && defined(O_NOFOLLOW_ANY) && defined(O_UNIQUE)
-    return openat(dir, path, O_RDONLY | O_CLOEXEC | O_RESOLVE_BENEATH | O_NOFOLLOW_ANY | O_UNIQUE);
+    return openat(dir, path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY | O_RESOLVE_BENEATH | O_NOFOLLOW_ANY | O_UNIQUE);
 #elif defined(__linux__) && defined(SYS_openat2) && defined(HAVE_LINUX_OPENAT2)
-    struct open_how how = { .flags = O_RDONLY | O_CLOEXEC, .resolve = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS };
+    struct open_how how = { .flags = O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY, .resolve = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS };
     return (int)syscall(SYS_openat2, dir, path, &how, sizeof how);
 #else
     (void)dir; (void)path; errno = ENOTSUP; return -1;
@@ -77,7 +77,30 @@ done:
     close(root); rmdir(dir);
     return ok ? 0 : 11;
 }
+/* Verify a live name against a separately held host grant. The path is
+ * never sufficient authority to read content, even for a unique link. */
+static int match_object(void) {
+    char name[4097];
+    size_t size = fread(name, 1, sizeof name, stdin);
+    if (!size || size == sizeof name || ferror(stdin) || !feof(stdin) ||
+        memchr(name, 0, size) || name[0] == '/') return 10;
+    name[size] = 0;
+    struct stat granted, named;
+    if (fstat(4, &granted) || !S_ISREG(granted.st_mode) || granted.st_nlink != 1) return 12;
+    int fd = beneath(3, name);
+    if (fd < 0) {
+        if (errno == ENOENT) return 12;
+        if (errno == ELOOP || errno == EXDEV || errno == ENOTDIR || errno == EAGAIN) return 10;
+        return 11;
+    }
+    int same = !fstat(fd, &named) && S_ISREG(named.st_mode) && named.st_nlink == 1 &&
+        named.st_dev == granted.st_dev && named.st_ino == granted.st_ino;
+    close(fd);
+    if (!same) return 12;
+    return fwrite("match\n", 1, 6, stdout) == 6 ? 0 : 11;
+}
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "--match-object")) return match_object();
     if (argc == 2 && !strcmp(argv[1], "--probe")) return probe();
     if (argc != 2 || !argv[1][0] || argv[1][0] == '/') return 10;
     int fd = beneath(3, argv[1]);
