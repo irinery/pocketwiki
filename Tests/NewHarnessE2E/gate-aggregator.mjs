@@ -1,3 +1,4 @@
+import { validateComposerArtifact } from './composer-proof.mjs';
 import { validateReplayProof, replayProofSHA256, canonicalJSON } from './replay-proof.mjs';
 import { assertTrackedFlags } from './git-snapshot.mjs';
 import { historicalPin, readDependencyPins } from './dependency-pins.mjs';
@@ -240,6 +241,14 @@ async function verifyArtifacts(reportPath, report) {
       if (replayProofSHA256(bytes) !== result.replay_proof_sha256 || canonicalJSON(JSON.parse(bytes)) !== canonicalJSON(result.replay_proof)) throw new Error('replay proof artifact mismatch');
     }
     if (!Array.isArray(result.artifact_paths)) throw new Error('artifact_paths must be an array');
+    if (result.id === 'SERVICE-0005' && result.composer_proof_path !== undefined) {
+      const relative = result.composer_proof_path;
+      if (!isSafeRelativePath(relative) || !result.artifact_paths.includes(relative)) throw new Error('invalid Composer artifact binding');
+      const file = path.resolve(reportDirectory, ...relative.split('/'));
+      const metadata = await lstat(file);
+      if (!metadata.isFile() || metadata.size > 32_768 || await realpath(file) !== file) throw new Error('invalid Composer artifact file');
+      validateComposerArtifact(await readFile(file), result, report);
+    }
     for (const relativePath of result.artifact_paths) {
       if (!isSafeRelativePath(relativePath)) throw new Error('unsafe artifact path: ' + String(relativePath));
       const candidate = path.resolve(reportDirectory, ...relativePath.split('/'));

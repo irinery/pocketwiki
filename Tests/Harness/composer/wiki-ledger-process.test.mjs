@@ -141,6 +141,13 @@ test('Composer HTTP consulta receipt real pelo pai e rejeita envelope adulterado
     assert.deepEqual(finalResult.source_hashes, [hash(page), hash(quote)]);
     assert.deepEqual(finalResult.segment_hashes, [hash(page), hash(quote)]);
     assert.deepEqual(finalResult.segment_sizes, [page.byteLength, quote.byteLength]);
+    if (typeof process.send === 'function') process.send({
+      type: 'composer-wiki-ledger', version: 1,
+      cases: {
+        '01-01': { execute_status: finalResult.execute_status, resolve_status: finalResult.resolve_status, tampered_status: finalResult.tampered_execute_status, source_hashes: finalResult.source_hashes, segment_hashes: finalResult.segment_hashes, segment_sizes: finalResult.segment_sizes },
+        '01-03': { budget_bytes: finalResult.exact_budget_bytes, included_bytes: finalResult.included_bytes, above_budget_bytes: Buffer.byteLength(aboveBudgetText, 'utf8') + page.byteLength + quote.byteLength, above_budget_status: finalResult.above_budget_status, above_budget_code: finalResult.above_budget_code, quote_start_byte: startByte, quote_end_byte: startByte + quote.byteLength, page_bytes: page.byteLength, quote_bytes: quote.byteLength }
+      }
+    });
   } finally {
     if (child?.exitCode === null) child.kill('SIGTERM');
     await ledger.close();

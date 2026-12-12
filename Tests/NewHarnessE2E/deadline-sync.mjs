@@ -25,8 +25,10 @@ export function runWithinDeadline(binary, args, options, deadline, cap = 180_000
   const timeLeft = Math.min(cap, deadline - Date.now());
   if (timeLeft <= 0) return Promise.resolve({ status: null, error: Object.assign(new Error('global scenario deadline exceeded'), { code: 'ETIMEDOUT' }) });
   return new Promise((resolve) => {
-    const { snapshotProcesses, ...spawnOptions } = options;
-    const child = spawn(binary, args, { ...spawnOptions, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const { snapshotProcesses, oneIPCMessage = false, ...spawnOptions } = options;
+    const stdio = ['ignore', 'pipe', 'pipe'];
+    if (oneIPCMessage) stdio.push('ipc');
+    const child = spawn(binary, args, { ...spawnOptions, detached: true, stdio });
     let stdout = '';
     let stderr = '';
     let error;
@@ -41,6 +43,15 @@ export function runWithinDeadline(binary, args, options, deadline, cap = 180_000
         child.stderr.destroy();
       }
     }
+    let observation;
+    if (oneIPCMessage) child.on('message', message => {
+      if (error) return;
+      if (observation !== undefined || Buffer.byteLength(JSON.stringify(message)) > 16_384) {
+        error = new Error('invalid scenario IPC');
+        return;
+      }
+      observation = message;
+    });
     const timer = setTimeout(() => {
       exceeded = true;
       error = Object.assign(new Error('global scenario deadline exceeded'), { code: 'ETIMEDOUT' });
@@ -58,7 +69,8 @@ export function runWithinDeadline(binary, args, options, deadline, cap = 180_000
     child.once('error', (err) => { error = err; });
     child.once('close', (status) => {
       clearTimeout(timer);
-      resolve({ status: exceeded || error ? null : status, stdout, stderr, error });
+      if (oneIPCMessage && observation === undefined && !error) error = new Error('missing scenario IPC');
+      resolve({ status: exceeded || error ? null : status, stdout, stderr, error, ...(oneIPCMessage ? { observation } : {}) });
     });
   });
 }

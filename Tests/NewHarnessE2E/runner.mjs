@@ -1,3 +1,4 @@
+import { runComposerService } from './composer-service.mjs';
 import { randomBytes } from 'node:crypto';
 import { validateReplayProof, replayProofSHA256 } from './replay-proof.mjs';
 import { isolatedEnvironment } from './isolated-environment.mjs';
@@ -21,7 +22,7 @@ const stage = args.stage;
 const surface = args.surface;
 const reportDir = args.reportDir;
 const stageNumber = Number(stage.slice(1));
-const shardName = stage.toLowerCase() + '-' + surface;
+const shardName = stage.toLowerCase() + '-' + (args.onlyService?.toLowerCase() ?? surface);
 const reportPath = path.join(reportDir, shardName + '.json');
 const artifactDir = path.join(reportDir, shardName);
 let exitCode = 0;
@@ -47,8 +48,10 @@ try {
   const baseSHAs = await readDependencyPins(root, stage);
   if (identity.pocketkernel_sha !== baseSHAs.pocketkernel || identity.middlewareauth_sha !== baseSHAs.middlewareauth) throw configError('SHA de dependência diferente do pin ativo');
   const matrix = JSON.parse(await readFile(matrixPath, 'utf8'));
-  const selected = selectedPairs(stageNumber, surface, matrix);
-  const unsupported = selected.filter(({ scenario }) => !['CONTRACT-00', 'LEGACY-00', 'SERVICE-0002', 'UI-0002'].includes(scenario.id));
+  const selected = selectedPairs(stageNumber, surface, matrix)
+    .filter(({ scenario }) => !args.onlyService || scenario.id === args.onlyService);
+  if (!selected.length) throw configError('nenhum cenário selecionado');
+  const unsupported = selected.filter(({ scenario }) => !['CONTRACT-00', 'LEGACY-00', 'SERVICE-0002', 'UI-0002', 'SERVICE-0005'].includes(scenario.id));
   if (unsupported.length) throw configError('faltam dependências/handlers dos cenários: ' + unsupported.map(({ scenario }) => scenario.id).join(', '));
 
   await mkdir(reportDir, { recursive: true });
@@ -65,8 +68,9 @@ try {
       ? await runContract(artifactDir, tempHome, baseSHAs, deadline, targetSHA)
       : id === 'LEGACY-00' ? await runLegacy(pair.surface, artifactDir, tempHome, deadline, targetSHA)
       : id === 'SERVICE-0002' ? await runRuntimeService(artifactDir, tempHome, targetSHA, baseSHAs)
+      : id === 'SERVICE-0005' ? await runComposerService({ root, kernelRoot, artifactDir, tempHome, identity, deadline })
       : await runRuntimeUI(pair.surface, artifactDir, tempHome, targetSHA, identity);
-    cases.push({ id, surface: pair.surface, status: result.ok ? 'passed' : 'failed', artifact_paths: result.artifacts, ...(result.replay || {}) });
+    cases.push({ id, surface: pair.surface, status: result.ok ? 'passed' : 'failed', artifact_paths: result.artifacts, ...(result.replay || {}), ...(result.evidence || {}) });
     if (!result.ok) exitCode = Math.max(exitCode, result.exitCode || 1);
     if (result.configurationError) exitCode = 2;
   }
@@ -109,12 +113,19 @@ function parseArgs(values) {
   for (let i = 0; i < values.length; i += 1) {
     if (values[i] === '--stage') parsed.stage = values[++i];
     else if (values[i] === '--surface') parsed.surface = values[++i];
+    else if (values[i] === '--only-service') {
+      if (parsed.onlyService || values[++i] !== 'SERVICE-0005') throw configError('serviço isolado indisponível');
+      parsed.onlyService = values[i];
+    }
     else if (values[i] === '--report-dir') parsed.reportDir = values[++i];
     else if (values[i] === '--retain-workdir') parsed.retainWorkdir = true;
     else throw configError('argumento desconhecido: ' + values[i]);
   }
   if (!/^E[0-6]$/.test(parsed.stage || '')) throw configError('use --stage E0..E6');
   if (!['service', 'web', 'macos', 'all'].includes(parsed.surface)) throw configError('use --surface service|web|macos|all');
+  if (parsed.onlyService && (parsed.stage !== 'E2' || parsed.surface !== 'service' || !parsed.retainWorkdir)) {
+    throw configError('--only-service exige E2, superfície service e --retain-workdir');
+  }
   if (!parsed.reportDir) throw configError('--report-dir é obrigatório');
   parsed.reportDir = path.resolve(parsed.reportDir);
   return parsed;

@@ -22,6 +22,7 @@ const otherIdentity = { ...identity, principal_id: '22222222-2222-4222-8222-2222
 const audience = 'pocketwiki.context.v1';
 const scopes = ['context.read'];
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
+let snapshotObservation;
 
 async function credentialFor(actor) {
   let bearer;
@@ -144,7 +145,13 @@ test('01-05: snapshot autenticado mantém a boundary durante mutação e replay 
   projection.finish(third);
   projection.apply(events[0]);
   assert.deepEqual(projection.drafts, [{ ...drafts[0], revision: 1 }, { ...edited, revision: 2 }, { ...drafts[2], revision: 1 }]);
-  assert.deepEqual(await eventsSince(events[0].seq), []);
+  const remainingEvents = await eventsSince(events[0].seq);
+  assert.deepEqual(remainingEvents, []);
+  snapshotObservation = { page_sizes: [first.drafts.length, second.drafts.length, third.drafts.length],
+    snapshot_revision: first.revision, boundary_seq: first.as_of_seq, event_seq: events[0].seq,
+    event_count: events.length, remaining_events: remainingEvents.length, projected_count: projection.drafts.length,
+    projected_revisions: projection.drafts.map(draft => draft.revision), execute_status: execution.status, replay_status: replay.status };
+
 });
 
 test('01-06: anexo real e receipt real sobrevivem ao TTL com pin e delegação correta', { timeout: 30_000 }, async (t) => {
@@ -179,7 +186,8 @@ test('01-06: anexo real e receipt real sobrevivem ao TTL com pin e delegação c
 
   const resolveInput = { prepared_id: prepared.prepared_id, manifest_sha256: prepared.manifest_sha256 };
   const pinInput = { prepared_id: prepared.prepared_id, command_id: command.command_id, retain: true };
-  assert.deepEqual(await h.post('pin', { input: pinInput }), { status: 200, body: { retained: true } });
+  const pin = await h.post('pin', { input: pinInput });
+  assert.deepEqual(pin, { status: 200, body: { retained: true } });
   assert.deepEqual(await h.post('pin', { input: pinInput }), { status: 200, body: { retained: true } });
   const before = await h.post('resolve', { input: resolveInput });
   assert.equal(before.status, 200);
@@ -212,4 +220,15 @@ test('01-06: anexo real e receipt real sobrevivem ao TTL com pin e delegação c
   const expired = await post('resolve', { input: resolveInput });
   assert.equal(expired.status, 409);
   assert.equal(expired.body.code, 'ERR_CONTEXT_STALE');
+  if (typeof process.send === 'function' && snapshotObservation) process.send({
+    type: 'composer-retention-projection-ledger', version: 1,
+    cases: {
+      '01-05': snapshotObservation,
+      '01-06': { execute_status: executed.status, pin_status: pin.status, before_status: before.status, after_status: after.status,
+        forbidden_status: forbidden.status, forbidden_code: forbidden.body.code, expired_status: expired.status, expired_code: expired.body.code,
+        ttl_ms: prepared.expires_at_ms - 1_800_000_000_000, manifest_count: context.manifest.length,
+        segment_count: context.segments.length, segment_sha256: context.segments[0].sha256, segment_trust: context.segments[0].trust,
+        included_bytes: bytes.length, excluded_bytes: excludedBytes.length, excluded_sha256: hash(excludedBytes) }
+    }
+  });
 });
