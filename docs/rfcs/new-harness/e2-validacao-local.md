@@ -167,7 +167,7 @@ report_dir="$PWD/relatorio-e2-$(git rev-parse --short HEAD)"
 ./script/verify_new_harness_gate.sh --stage E2 --target-sha "$(git rev-parse HEAD)" --reports "$report_dir/e2-all.json"
 ```
 
-A execução focada abaixo segue pendente de autorização para a limpeza automática das fixtures. O modo `host_local` e a seed `20261102` pertencem ao executor. Os IDs dos objetos e os tokens efêmeros continuam locais. O build offline do worker foi verificado separadamente com caches locais e produziu o mesmo hash. O worker usa o ledger SQLite do Kernel sob escopo fixado pelo pai. Ainda falta provar a entrada integrada de produção.
+A primeira execução focada com limpeza restrita às fixtures próprias está registrada ao final deste documento. O modo `host_local` e a seed `20261102` pertencem ao executor. Os IDs dos objetos e os tokens efêmeros continuam locais. O build offline do worker foi verificado separadamente com caches locais e produziu o mesmo hash. O worker usa o ledger SQLite do Kernel sob escopo fixado pelo pai. Ainda falta provar a entrada integrada de produção.
 
 ```sh
 export GOTOOLCHAIN=go1.26.0 GOPROXY=off
@@ -216,4 +216,20 @@ GOPROXY=off GOTOOLCHAIN=go1.26.0 go test -work -race -mod=readonly -count=1 \
   -run '^Test(AuthorityPersistence.*|PinnedPublication.*|StagedAuthorityMemory|DarwinIdentity.*)$'
 ```
 
-A troca da geração de acesso do provider por outra conexão impediu a publicação da página antiga. A revogação SQL do agregado da fixture de workspaces impediu o próximo comando e preservou os bytes da projeção já confirmada. O teste de retomada de ACL usa a decodificação dos bytes anteriores. Ainda é preciso exercitar o reinício em processo separado e o WAL. O rig Linux agora distingue revogação por IPC administrativo e por mudança da autoridade SQL, antes da aplicação e depois do commit. A execução desses quatro casos entre UIDs diferentes segue pendente. O diagnóstico de identidade do Darwin continua recusando ativação quando a lista de grupos observável não permite comprovar isolamento.
+A troca da geração de acesso do provider por outra conexão impediu a publicação da página antiga. A revogação SQL do agregado da fixture de workspaces impediu o próximo comando e preservou os bytes da projeção já confirmada. O teste de retomada de ACL usa a decodificação dos bytes anteriores. Ainda é preciso exercitar o reinício em processo separado e o WAL. O rig Linux agora distingue revogação por IPC administrativo e por mudança da autoridade SQL, antes da aplicação e depois do commit. A execução desses quatro casos entre UIDs diferentes ficou pendente nesse commit. O diagnóstico de identidade do Darwin continua recusando ativação quando a lista de grupos observável não permite comprovar isolamento.
+
+## Execução isolada do Composer e testes Linux entre UIDs
+
+A primeira prova focada de SERVICE-0005 passou no Wiki `e67ccbb1145f9d2b388600fc1d49b77158254318`, Kernel `4f3f227718c7abb6890c7c62baa4f6bde7fe69d9` e MiddlewareAuth `6cdd7a0d4196200e5f9b4f96c8c75f0212ceaab3`. A verificação independente com `validateComposerArtifact` confirmou os casos 01-01 a 01-06, bytes, identidade do trio, seed 20261102 e modo host_local. O SHA-256 de composer-service.json foi `25ffd927feb00ed25938fe7d1f3cbd44142df0a8d435dbcb8fe843c6b9f29439`. O nonce muda em cada execução. O arquivo dessa rodada só vale para esse trio.
+
+O novo pin do Kernel é `0d26c419e60789be27e5cf87f57ad561b18cb86a`. O MiddlewareAuth permanece no mesmo commit. No Linux arm64 a verificação de ACL falhou com o tmpfs do Docker Desktop. O caminho interno com volumes locais ext4 novos passou depois da correção da permissão do diretório pai da fixture. O serviço verifica o diretório antes de abrir SQLite. O diretório de dados permanece em 0700. A reprodução usa apenas a imagem Alpine 3.21 local identificada pelo hash e requer autorização para descartar os recursos sintéticos da execução.
+
+No checkout limpo do Kernel, com Go 1.26.0 e Docker local, execute o comando a seguir.
+
+```sh
+./script/test_cross_uid_linux.sh --disposable-fixtures sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
+```
+
+O SHA-256 do binário foi `90f8ff93b91b7b186cfd47c37045826109da88f8350bbeb3704fefc2a26fbec6`. Os processos de serviço e cliente executaram com UIDs 65534 e 1000 e sem grupos suplementares. TestCrossUIDProcessIsolation passou com reabertura do WAL, interrupção e replay. TestCrossUIDStagedOwner passou com submissão autorizada, recusas de identidade, credencial, operação e ambiente e os quatro casos de revogação. Tanto via IPC administrativo quanto por SQL, a revogação anterior à aplicação preservou o inventário vazio. Após commit, a resposta foi bloqueada e a única gravação persistida permaneceu no inventário.
+
+As execuções são locais. Permanecem pendentes o macOS descartável com UIDs diferentes, o CI exigido, o instalador de produção e a prova integrada cumulativa de #86. O script recusa testes pulados. Não habilita Ready nem altera os limites ou o workflow do CI.
