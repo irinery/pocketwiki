@@ -99,6 +99,12 @@
       "Tests/Harness/memory/recall-projects.test.mjs",
       "Tests/Harness/memory/trusted-session-reader.test.mjs",
       "Tests/Harness/diagnostics/service.test.mjs",
+      "Tests/Harness/diagnostics/projection.test.mjs",
+      "Tests/NewHarnessE2E/diagnostics-proof.test.mjs",
+      "Tests/NewHarnessE2E/diagnostics-proof.mjs",
+      "Tests/NewHarnessE2E/diagnostics-probe.mjs",
+      "src/harness/diagnostics/service.mjs",
+      "src/harness/diagnostics/projection.mjs",
       "Tests/HarnessUI/composer/macos/private-upload-adversarial.test.mjs",
       "Tests/HarnessUI/composer/macos/SelectionFlowCheck.swift"
     ]

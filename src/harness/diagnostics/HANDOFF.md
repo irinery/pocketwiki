@@ -6,6 +6,14 @@ Base PocketWiki `d98f09bc4ae667c96c093c9f0b09134326ebb435`; PocketKernel `582e21
 
 O contrato congelado `DiagnosticReport` não possui logs. A facade descarta logs e indica `truncated=true` quando solicitados; não satisfaz o caso completo 01-03. O preview é JSON UTF-8 exato de `previewBytes`; o SHA-256 só aprova esses mesmos bytes. `component_id` e `code` são allowlists locais provisórias para impedir vazamento; fontes adicionais exigem revisão da lista. O schema gerado permite `run_id: null`, mas o cabeçalho normativo da RFC especifica opcionais ausentes, nunca null; este módulo segue o cabeçalho.
 
-Pendente: adapter sobre store existente no Kernel, projeção persistida com página/boundary/eventos e TTL (01-05), integração real com auth e receipt/ledger, probe real do bridge/MiddlewareAuth e transporte novo/legado, export para arquivo via porta de efeito, versão/capabilities e testes nas superfícies reais. Testes isolados aqui cobrem somente comportamentos locais com fronteiras injetadas, não os cenários completos 01-01 a 01-05 nem gate SERVICE-0016. O integrador deve validar versão e bytes de preview em todos os clientes e reconciliar o contrato de logs antes de habilitar o recurso.
+Pendências originais da lane antes da prova privada abaixo incluem adapter sobre store existente no Kernel, projeção persistida com página/boundary/eventos e TTL (01-05), integração real com auth e receipt/ledger, probe real do bridge/MiddlewareAuth e transporte novo/legado, export para arquivo via porta de efeito, versão/capabilities e testes nas superfícies reais. Testes isolados aqui cobrem somente comportamentos locais com fronteiras injetadas, não os cenários completos 01-01 a 01-05 nem gate SERVICE-0016. O integrador deve validar versão e bytes de preview em todos os clientes e reconciliar o contrato de logs antes de habilitar o recurso.
 
 Teste local: `node --test Tests/Harness/diagnostics/service.test.mjs`.
+
+## Prova privada de diagnóstico E2
+
+A identidade local da fachada exige principal, ambiente e scope read. O orçamento de cinco segundos inclui autorização, leitura, persistência e revalidação. Os adapters precisam respeitar o sinal de cancelamento e garantir autorização no commit. A contagem de bytes é incremental.
+
+`DiagnosticsProjection` mantém o último estado confirmado durante a paginação, fixa a identidade da sessão e aplica o sufixo do ledger após a troca atômica. O cursor é opaco. Em erro de sequência, cursor ou capacidade da janela, reinicie pelo snapshot. Para uma nova sessão, crie outra projeção.
+
+`Tests/NewHarnessE2E/diagnostics-probe.mjs` compara bytes do arquivo real com a prévia serializada no cliente, aplica duas páginas com replay duplicado e confere a resposta HTTP legada após major incompatível. O probe usa um host privado. A fachada pública, o filtro de run, os logs e a UI continuam pendentes. Consulte `docs/rfcs/new-harness/e2-validacao-local.md`.

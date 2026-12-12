@@ -182,3 +182,22 @@ export GOMODCACHE GOCACHE
 2. #69–80 exigem o host integrado, receipt auditável de decisão, concorrência entre aprovação e negação, identidade física da raiz e política de bindings. A divergência de `base_branch` segue aberta. O Kernel aplica 120 bytes e o schema admite 4096.
 3. #63 e #81–85 exigem concessão de memória pelo host, recuperação, CAS, paginação, eventos ambientais e exportação com aprovação e redação.
 4. #86 precisa dos seis serviços com verificação independente e dos seis pares herdados no mesmo trio de SHAs. A prova focada de 0005 não libera o gate. A fila de #41 a #44 continua condicionada às aprovações cumulativas.
+
+## Prova privada de diagnóstico e permissões em memória
+
+A base de Kernel passa a `780f5c01364aef9f23d1006d5557a4dfa2da963f` e o MiddlewareAuth permanece em `6cdd7a0d4196200e5f9b4f96c8c75f0212ceaab3`. As tabelas acima registram rodadas anteriores. Use as três árvores limpas, as variáveis de caminho absoluto `POCKETKERNEL_NH00_ROOT` e `MIDDLEWAREAUTH_NHTEST_ROOT` e caches Go previamente provisionados. O diretório de saída precisa ser novo, de preferência fora da árvore Git.
+
+```sh
+export GOTOOLCHAIN=go1.26.0 GOPROXY=off
+GOMODCACHE=$(go env GOMODCACHE)
+GOCACHE=$(go env GOCACHE)
+export GOMODCACHE GOCACHE
+node Tests/NewHarnessE2E/diagnostics-probe.mjs \
+  --report-dir "$(dirname "$PWD")/diagnostico-$(git rev-parse --short HEAD)"
+```
+
+O probe confere pins e metadados VCS do MiddlewareAuth, executa o host Go com detector de corridas e testa o cliente ES contra as observações reais. A prévia de saúde inclui uma thread legível e um bridge com 401. A versão incompatível precisa ser rejeitada, o legado e capabilities devem responder 200. A prova compara os bytes do arquivo aprovado, exige um único arquivo no replay e recebe o evento de degradação do runtime entre páginas. O relatório local `diagnostics-probe.json` é parcial. Preserve o subdiretório privado localmente, sem publicá-lo. Ele contém os builds e as observações brutas.
+
+Os testes usam SQLite e grants sintéticos em memória, uma rota privada por descritores herdados e o modelo de teste do legado. Ainda faltam autoridade persistente, reconciliação supervisionada, contrato de logs, filtro por run e ativação pelo host. A fixture interna limita a 100 os relatórios retidos por principal/ambiente, incluindo expirados. Esse limite conservador exige uma política de retenção antes de uso contínuo.
+
+Para permissões, no Kernel, `go test -work -race ./harness/permissions -run '^TestDomainMemory' -count=1` verifica disputa aprovar/negar, identidade, hash, paginação e replay local. Ainda faltam a sequência global, a autorização do executor, o receipt e a recuperação do efeito. Essas duas provas não emitem relatórios para o agregador nem liberam E2.
