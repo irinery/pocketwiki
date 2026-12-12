@@ -106,6 +106,16 @@ test('empty scopes stay empty and pending intents prevent any recall', async () 
   await assert.rejects(service.recallScoped(auth, input), { code:'ERR_MEMORY_UNAVAILABLE' });
   assert.equal(await readFile(journal, 'utf8'), 'synthetic intent');
   assert.deepEqual((await readdir(directory)).sort(), ['.capture-intent.json', 'captures']);
+  for (const [index, kind] of ['note', 'import'].entries()) {
+    const project_id = id(2, index + 2);
+    const scope = { ...namespace, project_id };
+    const folder = await seedSession(root, scope, 1, 'postgres beta pending commit');
+    const pending = path.join(folder, `.${kind}-intent.json`);
+    await writeFile(pending, 'synthetic intent', { mode:0o600, flag:'wx' });
+    await assert.rejects(service.recallScoped({ ...auth, aggregate_id:project_id }, { ...input, ...scope }),
+      { code:'ERR_MEMORY_UNAVAILABLE' });
+    assert.equal(await readFile(pending, 'utf8'), 'synthetic intent');
+  }
 });
 
 test('malformed session data is reported without suppressing valid history', async () => {
@@ -152,6 +162,23 @@ test('policy and association are checked again before releasing recall results',
     if (revoke === 'association') expected.push('association');
     assert.deepEqual(seen, expected);
   }
+});
+
+test('the host receives an opaque completion and revocation while releasing a lease blocks publication', async () => {
+  const root = await tempRoot();
+  await seedSession(root, namespace, 1, 'postgres beta private');
+  const grant = fixtureRecallGrant(root).withRecallGrant;
+  let associated = true;
+  let completion;
+  const service = new MemoryHarnessService({ root, ...authorized, association:async () => associated,
+    withRecallGrant:async (request, read) => {
+      completion = await grant(request, read);
+      associated = false;
+      return completion;
+    }
+  });
+  await assert.rejects(service.recallScoped(auth, input), { code:'ERR_FORBIDDEN' });
+  assert.equal(typeof completion, 'symbol');
 });
 
 test('recall caps host leases across service instances', async () => {

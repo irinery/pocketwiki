@@ -146,7 +146,7 @@ async function* readSessions({ rootFd, readerPath }, relative, signal, deadline)
   }
 }
 
-// The host must await and return useGrant({ rootFd, readerPath }) or deny access.
+// The host must await and return the opaque result of useGrant({ rootFd, readerPath }) or deny access.
 // It owns the lifetime of the original descriptor and the trusted helper binary.
 // It must exclude concurrent writes (including service writers), renames and hardlink
 // creation throughout the lease, exclude preexisting external aliases and mounts in
@@ -173,6 +173,7 @@ export async function withTrustedMemoryRecall(withGrant, request, { authorize, r
     let readError;
     let readSettled = false;
     let completed;
+    const completion = Symbol();
     const useGrant = async (grant) => {
       const config = { rootFd:grant?.rootFd, readerPath:grant?.readerPath };
       validateGrant(config);
@@ -187,9 +188,7 @@ export async function withTrustedMemoryRecall(withGrant, request, { authorize, r
           yield* records;
         };
         completed = await read(allRecords(), note);
-        if (signal.aborted || performance.now() >= deadline) throw timedOut();
-        await authorize();
-        return completed;
+        return completion;
       } finally {
         await records.return();
       }
@@ -208,8 +207,10 @@ export async function withTrustedMemoryRecall(withGrant, request, { authorize, r
         throw unavailable();
       }
       if (signal.aborted || performance.now() >= deadline) throw timedOut();
-      if (!completed || result !== completed || await reading !== completed) throw unavailable();
-      return result;
+      if (result !== completion || await reading !== completion) throw unavailable();
+      await authorize();
+      if (signal.aborted || performance.now() >= deadline) throw timedOut();
+      return completed;
     } finally {
       accepting = false;
       if (reading) {

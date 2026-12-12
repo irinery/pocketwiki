@@ -16,10 +16,12 @@ async function compileReader() {
   return executable;
 }
 
+export function fixtureReaderBinary() { return compiledReader ??= compileReader(); }
+
 // Test-only port for isolated fixture roots. Tests finish all writes before granting recall.
 export function fixtureRecallGrant(root) {
   return { withRecallGrant:async (_request, useGrant) => {
-    const readerPath = await (compiledReader ??= compileReader());
+    const readerPath = await fixtureReaderBinary();
     const handle = await open(root, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
     try { return await useGrant({ rootFd:handle.fd, readerPath }); }
     finally { await handle.close(); }

@@ -1,6 +1,31 @@
 # Memory recall identity: checkpoint for #63 / #81
 
-Reviewed base: `1f8fa86`.
+## JavaScript recall with a host-owned descriptor
+
+`a0f02074c70624ee247f8cf322f79adff9193769` integrated the helper into `MemoryHarnessService.recallScoped`. The service authorizes the principal, environment, project, thread, association and optional personal note before asking its private `withRecallGrant` port for a live descriptor. The helper scans the requested namespace, checks the three pending-intent markers and streams bounded session records. It reads notes under the same grant. The service rejects absent grants, applies the existing 500-session and 16 MiB per-record limits, and keeps the five-second deadline. The follow-up returns an opaque completion to the host and rechecks policy and association after the grant callback settles, before returning any recall data.
+
+The host is responsible for the lifetime and identity of the root descriptor and helper binary. Its lease must exclude concurrent writes, including the service's writers, and control renames, aliases, mounts and links in the subtree. It also needs to observe cancellation. A verified production provisioner and independent platform review remain prerequisites for SERVICE-0013.
+
+### Local evidence and remaining E2 checks
+
+On Darwin arm64 with Node v26.13.1, the following command passed 11 tests with zero skips against `85b8948f73b6de7d0429b7844f881ed883baf148` plus the follow-up changes in the worktree. The parent provisions a synthetic root once and passes FD 3 to a separate Node process. That service receives the helper and a separate empty writer root. The test uses process-local credentials and explicit fixture policy and association, and keeps its temporary files.
+
+```sh
+node --test Tests/Harness/memory/recall-projects.test.mjs \
+  Tests/Harness/memory/recall-grant.test.mjs \
+  Tests/Harness/memory/trusted-session-reader.test.mjs
+```
+
+| Gate | Verified in this run | Pending evidence |
+| --- | --- | --- |
+| #63 | Descriptor-only recall in the child, legitimate history, invalid records, size limit, optional personal note and thread-only recall | Production host isolation and authority, supported platforms, and independent containment review. Swift, v1 recall, and other JS path-based reads remain outside this change. |
+| #81 / SERVICE-0013 01-01, 01-02, 01-04 | Both authorized projects have overlapping search terms and the same session IDs, yet return only their own history. Repeat recall reproduces ranking, IDs and SHA-256. Different project, environment and invalid association are rejected. Returned text is tagged `history` / `historical`. Revocation during grant release suppresses publication. | Capture through the real service, retry after lost ack and restart with a single stored incidence, Kernel authorization, and the full SERVICE-0013 rig. |
+| #82 | Recall refuses preexisting capture, note and import intents and preserves the synthetic marker bytes. | Approved recovery authority, receipt verification, fencing, revocation and interruption testing against the real store. |
+| #83 / SERVICE-0013 01-03, 01-05 | An unassigned v1 record under the granted root stays outside project recall. | Authorized mapping and cross-scope refusal, concurrent note CAS, and pagination/replay with mutation and a cold client cache. |
+
+The focused run used synthetic state and performed read-only service operations. Full E2 evidence requires the rig, the final tested commit SHA, and all pinned dependency identities. `Ready` and SERVICE-0013 remain open.
+
+## Historical review of `1f8fa86`
 
 `MemoryHarnessService` currently receives a pathname, not a trusted directory descriptor. `#storeFor` and `secureDirectory` perform pathname operations, and `scopedSessions` checks a pathname with `lstat` before reading that pathname again. The file may therefore differ from the checked object, and validating only the final component does not bind its ancestors. Similar pathname reads exist in capture, legacy mapping and metadata. This review does not establish containment, isolation or safety of those paths.
 
@@ -12,7 +37,7 @@ A read-only smoke check on the base confirmed deterministic event validation, re
 
 Remaining work: establish and review the root-grant and platform threat model; implement and integrate the bounded descriptor-based reader and fail-closed capability gate; validate legitimate service behavior and the required adversarial cases under separately authorized conditions; then run #81's rig and record its exact tested revision. No production code was changed here.
 
-## Isolated host-side reader prototype
+## Historical host-side reader prototype
 
 `trusted-session-reader.mjs` and `trusted-session-reader.c` provide an opt-in, host-side primitive for reading a v2 session using a directory descriptor inherited as FD 3. The helper walks components with `openat` and `O_NOFOLLOW`, checks owner and write permissions of the root and descendants, checks regular-file type, link count and the existing 16 MiB limit on the same opened descriptor, and bounds the stream. The JS wrapper derives the namespace and session path, imposes a 5 second timeout, and accepts only a matching session record with a messages array.
 
