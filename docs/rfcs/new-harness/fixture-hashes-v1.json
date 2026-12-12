@@ -63,7 +63,21 @@
       "docs/rfcs/new-harness/0016-diagnostico-compatibilidade.md",
       "Tests/NewHarnessE2E/dependency-pins.mjs",
       "Tests/NewHarnessE2E/dependency-pins.test.mjs",
-      "Tests/NewHarnessE2E/retained-workdir.test.mjs"
+      "Tests/NewHarnessE2E/retained-workdir.test.mjs",
+      "docs/rfcs/new-harness/e2-dependency-pins.json",
+      "Tests/Harness/composer/authorization-window.test.mjs",
+      "Tests/Harness/composer/draft-corpus.json",
+      "Tests/Harness/composer/reference-corpus.json",
+      "Tests/Harness/composer/wiki-snapshot-source.test.mjs",
+      "Tests/Harness/composer/wiki-host-process.test.mjs",
+      "Tests/Harness/composer/wiki-host-worker.mjs",
+      "Tests/Harness/composer/wiki-ledger-process.test.mjs",
+      "Tests/Harness/composer/swift-wiki-source-test.swift",
+      "Tests/Harness/composer/receipt-worker-client.mjs",
+      "Tests/Harness/composer/object-broker-ledger.test.mjs",
+      "Tests/Harness/composer/inherited-object-process.test.mjs",
+      "Tests/Harness/composer/inherited-object-worker.mjs",
+      "Tests/Harness/composer/retention-projection-ledger.test.mjs"
     ]
   }
 }
