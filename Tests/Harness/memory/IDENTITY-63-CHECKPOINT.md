@@ -1,5 +1,22 @@
 # Memory recall identity: checkpoint for #63 / #81
 
+## E2 follow-up for #87
+
+The native scanner uses a heap to select the 500 newest sessions. It compares the inventory entry, the opened object and the directory entry before and after reading at most 16 MiB per file. It walks the path again from FD 3. The JS grant consumer checks the root descriptor across helper calls, waits for the final scan status, checks the deadline during ranking and reauthorizes before releasing the result. One frame can reach the internal ranker before a later frame fails. A partial result cannot be returned by that path.
+
+The v1 JS recall now reads each selected record sequentially. Session reads validate the final component on one descriptor and reject malformed UTF-8. The filename must match the session ID, ignoring case for legacy recall. New JS captures, imports and mappings use compact JSON and check the encoded size against the existing 16 MiB limit. Capture validates the batch before writing its intent. No migration rewrites prior sessions.
+
+Run the retained-fixture checks with Node 26 and a C11 compiler:
+
+```sh
+node --test Tests/Harness/memory/recall-projects.test.mjs \
+  Tests/Harness/memory/recall-grant.test.mjs Tests/Harness/memory/trusted-session-reader.test.mjs \
+  Tests/Harness/memory/reader-identity.test.mjs Tests/Harness/memory/session-object-read.test.mjs \
+  Tests/Harness/memory/ranking-bounds.test.mjs
+```
+
+The tests cover selection against a full sort of 1,200 synthetic candidates, changed metadata, links, incomplete consumption, v1 capture and reopen, refused scoped capture before journaling, oversized import, Unicode boundaries and deadline checks. No RSS or end-to-end latency benchmark was taken. The JS path-based checks leave ancestor resolution to the host. Metadata alone cannot exclude transient replacements, aliases or mounts. Production provisioning, Swift parity, successful scoped capture with restart and replay, recovery authority, and the cross-process SERVICE-0013 rig remain open. Keep the capability disabled.
+
 ## JavaScript recall with a host-owned descriptor
 
 `a0f02074c70624ee247f8cf322f79adff9193769` integrated the helper into `MemoryHarnessService.recallScoped`. The service authorizes the principal, environment, project, thread, association and optional personal note before asking its private `withRecallGrant` port for a live descriptor. The helper scans the requested namespace, checks the three pending-intent markers and streams bounded session records. It reads notes under the same grant. The service rejects absent grants, applies the existing 500-session and 16 MiB per-record limits, and keeps the five-second deadline. The follow-up returns an opaque completion to the host and rechecks policy and association after the grant callback settles, before returning any recall data.

@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { channel } from 'node:diagnostics_channel';
+import { fstatSync } from 'node:fs';
 import path from 'node:path';
 import { memoryNamespacePath } from '../../memory/store.mjs';
 
@@ -24,6 +25,18 @@ function validateGrant(grant) {
   if (!Number.isInteger(grant?.rootFd) || grant.rootFd < 3 || typeof grant.readerPath !== 'string' || !path.isAbsolute(grant.readerPath)) {
     throw unavailable();
   }
+}
+
+// Detect descriptor reuse and observable root changes between helper calls.
+// Descendant isolation still requires the host's lease.
+function rootStamp(fd) {
+  try {
+    const stat = fstatSync(fd, { bigint:true });
+    if (stat.isDirectory() && stat.uid === BigInt(process.geteuid()) && !(stat.mode & 0o022n)) {
+      return [stat.dev, stat.ino, stat.uid, stat.gid, stat.mode, stat.nlink, stat.mtimeNs, stat.ctimeNs].join('/');
+    }
+  } catch {}
+  throw unavailable();
 }
 
 function relativeNamespace(namespace) {
@@ -177,17 +190,31 @@ export async function withTrustedMemoryRecall(withGrant, request, { authorize, r
     const useGrant = async (grant) => {
       const config = { rootFd:grant?.rootFd, readerPath:grant?.readerPath };
       validateGrant(config);
+      const stamp = rootStamp(config.rootFd);
+      const assertLive = () => {
+        if (signal.aborted || performance.now() >= deadline) throw timedOut();
+        if (rootStamp(config.rootFd) !== stamp) throw unavailable();
+      };
       const { namespace, personal } = request;
       const relative = relativeNamespace(namespace);
       const records = readSessions(config, relative, signal, deadline);
       try {
-        const first = await records.next();
+        let first = await records.next();
+        assertLive();
         const note = personal ? await readNote(config, namespace, relative, signal) : undefined;
+        if (personal) assertLive();
+        let drained = first.done;
         const allRecords = async function* () {
           if (!first.done) yield first.value;
+          first = undefined;
           yield* records;
+          drained = true;
         };
-        completed = await read(allRecords(), note);
+        completed = await read(allRecords(), note, () => {
+          if (signal.aborted || performance.now() >= deadline) throw timedOut();
+        });
+        assertLive();
+        if (!drained) throw unavailable();
         return completion;
       } finally {
         await records.return();

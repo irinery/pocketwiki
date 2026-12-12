@@ -90,7 +90,7 @@ function validateScopedEvents(events) {
     if (!item || typeof item !== 'object' || Array.isArray(item) || !UUID.test(item.session_id || '') ||
         Object.keys(item).some((key) => !['event', 'session_id', 'ingest_key', 'prompt', 'message', 'provider_id', 'model_id'].includes(key)) ||
         ['prompt', 'message', 'provider_id', 'model_id'].some((key) => Object.hasOwn(item, key) && typeof item[key] !== 'string') ||
-        ['provider_id', 'model_id'].some((key) => item[key] !== undefined && [...item[key]].length > 120) ||
+        ['provider_id', 'model_id'].some((key) => item[key] !== undefined && (item[key].length > 240 || [...item[key]].length > 120)) ||
         (item.event !== 'user-prompt-submit' && item.prompt !== undefined) ||
         (item.event !== 'assistant-response' && item.message !== undefined)) {
       throw error('ERR_INVALID', 'Invalid memory event');
@@ -211,7 +211,7 @@ export class MemoryHarnessService {
     if (!thread_id) throw error('ERR_INVALID', 'Memory recall thread is required');
     const namespace = validateNamespace({ environment_id, ...(project_id === undefined ? {} : { project_id }), thread_id }, { recall:true });
     if (typeof include_personal_note !== 'boolean') throw error('ERR_INVALID', 'include_personal_note must be boolean');
-    if (typeof question !== 'string' || !question.trim() || [...question].length > 2_000) {
+    if (typeof question !== 'string' || question.length > 4_000 || !question.isWellFormed() || !question.trim() || [...question].length > 2_000) {
       throw error('ERR_INVALID', 'Memory question is invalid');
     }
     const scope = 'context.read';
@@ -223,8 +223,8 @@ export class MemoryHarnessService {
       ({ result, note } = await withTrustedMemoryRecall(this.#withRecallGrant,
         { principal_id, namespace, scope, personal:include_personal_note }, {
           authorize:() => this.#authorize(identity, namespace, scope, { personal:include_personal_note }),
-          read:async (records, note) => ({
-            result:await rankMemoryRecall(question, records, { maxCharacters:5_000, limit:note?.content ? 2 : 3, unicodeScalars:true }),
+          read:async (records, note, check) => ({
+            result:await rankMemoryRecall(question, records, { maxCharacters:5_000, limit:note?.content ? 2 : 3, unicodeScalars:true, check }),
             note
           })
         }));
@@ -261,7 +261,7 @@ export class MemoryHarnessService {
           trust:'historical'
         };
         hits.unshift(hit);
-        context = [`Fonte: MEMORY.md\n${snippet}`, context].filter(Boolean).join('\n\n---\n\n').slice(0, 5_000);
+        context = cleanContext([`Fonte: MEMORY.md\n${snippet}`, context].filter(Boolean).join('\n\n---\n\n'));
       }
     }
     return { context, hits, note_revision:noteRevision };

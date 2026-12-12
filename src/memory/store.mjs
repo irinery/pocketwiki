@@ -31,6 +31,73 @@ function memoryError(code, message) {
   return Object.assign(new Error(message), { code });
 }
 
+const MAX_SESSION_BYTES = 16 * 1024 * 1024;
+const RECALL_SESSION_LIMIT = 500;
+
+function encodeSession(record, importing = false) {
+  // Compact JSON avoids expanding nested legacy extensions with indentation.
+  const encoded = JSON.stringify(record);
+  if (Buffer.byteLength(encoded) > MAX_SESSION_BYTES) {
+    if (importing) throw memoryError('ERR_IMPORT', 'Memory session too large');
+    throw new Error('memory_session_full');
+  }
+  return encoded;
+}
+
+async function readOptionalSession(filename) {
+  try {
+    const record = await readSessionFile(filename);
+    if (!record || typeof record !== 'object' || Array.isArray(record)) throw new Error('invalid_session_record');
+    return record;
+  }
+  catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+}
+
+function validSessionFile(info) {
+  return info.isFile() && info.nlink === 1n && info.uid === BigInt(process.geteuid()) &&
+    (info.mode & 0o022n) === 0n && info.size >= 0n && info.size <= BigInt(MAX_SESSION_BYTES);
+}
+
+function sameSessionFile(a, b) {
+  return a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mode === b.mode &&
+    a.uid === b.uid && a.gid === b.gid && a.nlink === b.nlink &&
+    a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs;
+}
+
+// This guards the final path component. Callers that need to anchor ancestor
+// directories use the separate reader backed by a host-owned directory descriptor.
+async function readSessionFile(filename, expected) {
+  if (!fsConstants.O_NOFOLLOW || !fsConstants.O_NONBLOCK || typeof process.geteuid !== 'function') {
+    throw memoryError('ERR_UNAVAILABLE', 'Safe memory session reads are unavailable');
+  }
+  const invalid = () => memoryError('ERR_SCOPE', 'Unsafe or changed memory session file');
+  let handle;
+  try {
+    handle = await open(filename, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK |
+      (fsConstants.O_NOCTTY ?? 0));
+  } catch (error) {
+    if (error.code === 'ELOOP') throw invalid();
+    throw error;
+  }
+  try {
+    const before = await handle.stat({ bigint:true });
+    if (!validSessionFile(before) || (expected && !sameSessionFile(expected, before))) throw invalid();
+    const bytes = Buffer.allocUnsafe(Number(before.size));
+    let offset = 0;
+    while (offset < bytes.length) {
+      const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, offset);
+      if (bytesRead === 0) throw invalid();
+      offset += bytesRead;
+    }
+    const { bytesRead } = await handle.read(Buffer.allocUnsafe(1), 0, 1, bytes.length);
+    const after = await handle.stat({ bigint:true });
+    if (bytesRead !== 0 || !validSessionFile(after) || !sameSessionFile(before, after)) throw invalid();
+    return JSON.parse(new TextDecoder('utf-8', { fatal:true, ignoreBOM:true }).decode(bytes));
+  } finally {
+    await handle.close();
+  }
+}
+
 async function secureDirectory(root, parts = []) {
   await mkdir(root, { recursive:true, mode:0o700 });
   const rootInfo = await lstat(root);
@@ -108,17 +175,41 @@ function words(value) {
     .match(/[a-z0-9]{3,}/g)?.filter(word => !STOPWORDS.has(word)) || [])];
 }
 
-function score(content, terms) {
-  const text = String(content).normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
-  return terms.reduce((sum, term) => sum + (text.includes(term) ? 1 : 0), 0);
+// Keep normalization and cancellation bounded even for an imported session
+// with one very long message. Terms contain only normalized ASCII. A suffix
+// of the longest term minus one suffices for matches across chunk boundaries.
+function score(content, terms, overlap, check) {
+  let missing = terms;
+  let tail = '';
+  for (let start = 0; start < content.length && missing.length;) {
+    check?.();
+    let end = Math.min(start + 32_768, content.length);
+    const last = content.charCodeAt(end - 1);
+    if (end < content.length && last >= 0xd800 && last <= 0xdbff) end--;
+    const text = tail + content.slice(start, end).normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
+    if (start === 0 && end === content.length) {
+      return terms.reduce((sum, term) => sum + Number(text.includes(term)), 0);
+    }
+    missing = missing.filter(term => !text.includes(term));
+    tail = overlap ? text.slice(-overlap) : '';
+    start = end;
+  }
+  return terms.length - missing.length;
+}
+
+function recallPrefix(value, limit, scalars) {
+  if (!scalars) return value.slice(0, limit);
+  // Limit input before expanding code points. Joining detaches the result
+  // from the possibly much larger backing string of a historical record.
+  return [...value.slice(0, 2 * limit)].slice(0, limit).join('');
 }
 
 export function validateMemoryEvents(events, { unicodeScalars = false } = {}) {
   if (!Array.isArray(events) || events.length < 1 || events.length > 32) throw new Error('invalid_event_batch');
   return events.map(item => {
     if (!EVENTS.has(item?.event) || !UUID.test(item.session_id || '') || !KEY.test(item.ingest_key || '') ||
-        (item.prompt != null && (typeof item.prompt !== 'string' || (unicodeScalars ? [...item.prompt].length : item.prompt.length) > 8000)) ||
-        (item.message != null && (typeof item.message !== 'string' || (unicodeScalars ? [...item.message].length : item.message.length) > 8000)) ||
+        (item.prompt != null && (typeof item.prompt !== 'string' || item.prompt.length > 16_000 || (unicodeScalars ? [...item.prompt].length : item.prompt.length) > 8000)) ||
+        (item.message != null && (typeof item.message !== 'string' || item.message.length > 16_000 || (unicodeScalars ? [...item.message].length : item.message.length) > 8000)) ||
         (item.event === 'user-prompt-submit' && !item.prompt?.trim()) ||
         (item.event === 'assistant-response' && !item.message?.trim())) throw new Error('invalid_event');
     return {
@@ -133,31 +224,34 @@ export function validateMemoryEvents(events, { unicodeScalars = false } = {}) {
   });
 }
 
-export async function rankMemoryRecall(question, candidates, { maxCharacters, limit, unicodeScalars, note = '' }) {
+export async function rankMemoryRecall(question, candidates, { maxCharacters, limit, unicodeScalars, note = '', check }) {
   const terms = words(question);
+  const overlap = terms.reduce((max, term) => Math.max(max, term.length - 1), 0);
   const blocks = [];
   let remaining = maxCharacters;
   if (note) {
-    const block = `Fonte: MEMORY.md\n${note}`.slice(0, Math.min(3000, remaining));
+    const block = recallPrefix(`Fonte: MEMORY.md\n${note}`, Math.min(3000, remaining), unicodeScalars);
     blocks.push(block);
-    remaining -= block.length;
+    remaining -= unicodeScalars ? [...block].length : block.length;
   }
   const byID = new Map();
   for await (const { source, record } of candidates) {
-    if (!UUID.test(record?.id || '') || !Array.isArray(record.messages)) continue;
+    check?.();
+    if (typeof record?.id !== 'string' || !UUID.test(record?.id || '') || !Array.isArray(record.messages)) continue;
     const sessionID = record.id.toLowerCase();
     const messages = record.messages.slice(-500).filter(item =>
       ['user', 'assistant'].includes(item?.role) && typeof item.content === 'string'
     );
     let best = { score:0, index:-1 };
-    messages.forEach((message, index) => {
-      const rank = score(message.content, terms);
-      if (rank >= best.score && rank > 0) best = { score:rank, index };
-    });
+    // Latest equal score wins. A perfect match cannot be improved.
+    for (let index = messages.length - 1; index >= 0 && best.score < terms.length; --index) {
+      const rank = score(messages[index].content, terms, overlap, check);
+      if (rank > best.score) best = { score:rank, index };
+    }
     if (best.index < 0) continue;
     const excerptText = messages.slice(Math.max(0, best.index - 1), Math.min(messages.length, best.index + 2))
-      .map(item => `[${item.role}] ${item.content}`).join('\n\n');
-    const excerpt = unicodeScalars ? [...excerptText].slice(0, 2200).join('') : excerptText.slice(0, 2200);
+      .map(item => `[${item.role}] ${item.content.slice(0, unicodeScalars ? 4400 : 2200)}`).join('\n\n');
+    const excerpt = recallPrefix(excerptText, 2200, unicodeScalars);
     const candidate = { source, id:sessionID, score:best.score, excerpt,
       updated:Date.parse(record.updated_at || record.created_at) || 0 };
     const prior = byID.get(sessionID);
@@ -165,14 +259,16 @@ export async function rankMemoryRecall(question, candidates, { maxCharacters, li
       byID.set(sessionID, candidate);
     }
   }
+  check?.();
   const hits = [...byID.values()].sort((a, b) => b.score - a.score || b.updated - a.updated || a.id.localeCompare(b.id)).slice(0, limit);
   for (const hit of hits) {
     if (remaining <= 0) break;
-    const block = `Fonte: ${hit.source}/session-${hit.id}.json\n${hit.excerpt}`.slice(0, remaining);
+    const block = recallPrefix(`Fonte: ${hit.source}/session-${hit.id}.json\n${hit.excerpt}`, remaining, unicodeScalars);
     blocks.push(block);
-    remaining -= block.length;
+    remaining -= unicodeScalars ? [...block].length : block.length;
   }
-  return { context:blocks.join('\n\n---\n\n'), hits:hits.map(({ source, id, score, excerpt }) => ({ source, id, score, snippet:excerpt })) };
+  const context = blocks.join('\n\n---\n\n');
+  return { context:unicodeScalars ? recallPrefix(context, maxCharacters, true) : context, hits:hits.map(({ source, id, score, excerpt }) => ({ source, id, score, snippet:excerpt })) };
 }
 
 export class PocketMemoryStore {
@@ -351,7 +447,6 @@ export class PocketMemoryStore {
       for (const [key, assigned] of byKey) ledger.accepted_keys[key] = assigned;
       ledger.sequence = sequence;
       const intent = { events:prepared, ledger };
-      await this.#writeAtomic(path.join(this.root, '.capture-intent.json'), JSON.stringify(intent));
       await this.#commitCaptureIntent(intent);
       return prepared.map((item) => item.ingest_key);
     });
@@ -391,7 +486,8 @@ export class PocketMemoryStore {
         sequence > intent.ledger.sequence || intent.ledger.accepted_keys[`${valid[index].session_id}:${valid[index].ingest_key}`] !== sequence)) {
       throw memoryError('ERR_MEMORY_UNAVAILABLE', 'Memory capture intent is invalid');
     }
-    await this.#capture(valid.map((event, index) => ({ ...event, sequence:events[index].sequence })));
+    await this.#capture(valid.map((event, index) => ({ ...event, sequence:events[index].sequence })),
+      () => this.#writeAtomic(file, JSON.stringify(intent)));
     await this.#writeAtomic(path.join(this.root, '.memory-receipts.json'), JSON.stringify(intent.ledger));
     await unlink(file);
   }
@@ -405,11 +501,9 @@ export class PocketMemoryStore {
     for (const name of names.filter((item) => /^session-[0-9a-f-]{36}\.json$/.test(item))) {
       const filename = path.join(folder, name);
       try {
-        const info = await lstat(filename);
-        if (!info.isFile() || info.isSymbolicLink() || info.size > 16 * 1024 * 1024) continue;
-        const record = JSON.parse(await readFile(filename, 'utf8'));
+        const record = await readSessionFile(filename);
         if (record.id === name.slice(8, -5) && Array.isArray(record.messages)) records.push(record);
-      } catch (error) { if (error.code !== 'ENOENT') continue; }
+      } catch { continue; }
     }
     return records.sort((a, b) => String(a.id).localeCompare(String(b.id)));
   }
@@ -450,9 +544,11 @@ export class PocketMemoryStore {
         noteIntent = await this.#makeNoteIntent(namespace, { content:note.content, revision:1 });
       }
       const intent = { records:normalized, ...(noteIntent ? { note_intent:noteIntent } : {}) };
-      if (Buffer.byteLength(JSON.stringify(intent)) > 32 * 1024 * 1024) throw memoryError('ERR_IMPORT', 'Memory import intent too large');
-      await this.#writeAtomic(path.join(this.root, '.import-intent.json'), JSON.stringify(intent));
-      await this.#commitImportIntent(intent);
+      const journal = JSON.stringify(intent);
+      if (Buffer.byteLength(journal) > 32 * 1024 * 1024) throw memoryError('ERR_IMPORT', 'Memory import intent too large');
+      const encoded = normalized.map((record) => encodeSession(record, true));
+      await this.#writeAtomic(path.join(this.root, '.import-intent.json'), journal);
+      await this.#commitImportIntent(intent, encoded);
       return normalized.length;
     });
   }
@@ -462,7 +558,7 @@ export class PocketMemoryStore {
   }
 
   // Only the current write can commit its in-memory intent. Disk metadata is not authority.
-  async #commitImportIntent(intent) {
+  async #commitImportIntent(intent, encoded) {
     const file = path.join(this.root, '.import-intent.json');
     if (!Array.isArray(intent.records) || intent.records.length > 500 ||
         intent.records.some((record) => !CANONICAL_UUID.test(record?.id || '') || !Array.isArray(record.messages) ||
@@ -470,11 +566,11 @@ export class PocketMemoryStore {
       throw memoryError('ERR_MEMORY_UNAVAILABLE', 'Invalid memory import intent');
     }
     await secureDirectory(this.root, ['captures']);
-    for (const record of intent.records) {
+    for (const [index, record] of intent.records.entries()) {
       const target = path.join(this.captureRoot, `session-${record.id}.json`);
-      const existing = await readJSON(target, null);
+      const existing = await readOptionalSession(target);
       if (existing && !isDeepStrictEqual(existing, record)) throw memoryError('ERR_CONFLICT', 'Import session changed during recovery');
-      if (!existing) await this.#writeAtomic(target, JSON.stringify(record, null, 2));
+      if (!existing) await this.#writeAtomic(target, encoded[index]);
     }
     if (intent.note_intent) {
       await this.#writeAtomic(path.join(this.root, '.note-intent.json'), JSON.stringify(intent.note_intent));
@@ -501,10 +597,8 @@ export class PocketMemoryStore {
     let record;
     for (const candidate of legacyCandidates) {
       try {
-        const info = await lstat(candidate);
-        if (!info.isFile() || info.isSymbolicLink() || info.size > 16 * 1024 * 1024) continue;
+        record = await readSessionFile(candidate);
         sourcePath = candidate;
-        record = JSON.parse(await readFile(candidate, 'utf8'));
         break;
       } catch (error) { if (error.code !== 'ENOENT') throw error; }
     }
@@ -513,7 +607,7 @@ export class PocketMemoryStore {
     const marker = path.join(this.root, '.legacy-mappings', `${sessionID}.json`);
     const prior = await readJSON(marker, null);
     const target = path.join(this.captureRoot, `session-${sessionID}.json`);
-    const existing = await readJSON(target, null);
+    const existing = await readOptionalSession(target);
     if (prior && existing) return { mapped:true, session_id:sessionID };
     const events = Array.isArray(record.events) ? record.events : [];
     const imported = {
@@ -526,13 +620,13 @@ export class PocketMemoryStore {
       events
     };
     if (existing && !isDeepStrictEqual(existing, imported)) throw memoryError('ERR_CONFLICT', 'Legacy session already has a different scoped record');
-    if (!existing) await this.#writeAtomic(target, JSON.stringify(imported, null, 2));
+    if (!existing) await this.#writeAtomic(target, encodeSession(imported, true));
     await this.#writeAtomic(marker, JSON.stringify({ schema_version:1, session_id:sessionID, source:'legacy-v1', mapped_at:new Date().toISOString() }));
     if (!sourcePath) throw memoryError('ERR_IMPORT', 'Legacy source not found');
     return { mapped:true, session_id:sessionID };
   }
 
-  async #capture(events) {
+  async #capture(events, writeIntent) {
     const records = new Map();
     const acceptedKeys = [];
     const now = new Date().toISOString();
@@ -541,9 +635,7 @@ export class PocketMemoryStore {
       if (!record) {
         const filename = path.join(this.captureRoot, `session-${item.session_id}.json`);
         try {
-          const info = await lstat(filename);
-          if (!info.isFile() || info.isSymbolicLink()) throw memoryError('ERR_SCOPE', 'Memory session path is not a regular file');
-          record = JSON.parse(await readFile(filename, 'utf8'));
+          record = await readSessionFile(filename);
         } catch (error) {
           if (error.code !== 'ENOENT') throw error;
           record = { schema_version:1, id:item.session_id, created_at:now, updated_at:now, messages:[], events:[] };
@@ -573,21 +665,26 @@ export class PocketMemoryStore {
       record.updated_at = now;
       acceptedKeys.push(item.ingest_key);
     }
-    for (const record of records.values()) {
-      await this.#writeAtomic(path.join(this.captureRoot, `session-${record.id}.json`), JSON.stringify(record, null, 2));
+    // Validate the full batch before persisting an intent. Replace each parsed
+    // record with its exact on-disk representation as we go.
+    for (const [id, record] of records) records.set(id, encodeSession(record));
+    await writeIntent?.();
+    for (const [id, encoded] of records) {
+      await this.#writeAtomic(path.join(this.captureRoot, `session-${id}.json`), encoded);
     }
     return acceptedKeys;
   }
 
   async #recall(question, { maxCharacters = 5000, limit = 3, includeNote = true, unicodeScalars = false } = {}) {
-    if (typeof question !== 'string' || !question.trim() || (unicodeScalars ? [...question].length : question.length) > 2000) throw new Error('invalid_question');
+    if (typeof question !== 'string' || question.length > 4000 || !question.trim() || (unicodeScalars ? [...question].length : question.length) > 2000) throw new Error('invalid_question');
     const note = includeNote ? (await this.#readNote()).trim() : '';
-    const candidates = await this.#sessionCandidates();
+    const candidates = this.#sessionCandidates();
     return rankMemoryRecall(question, candidates, { maxCharacters, limit, unicodeScalars, note });
   }
 
-  async #sessionCandidates() {
+  async *#sessionCandidates() {
     const entries = [];
+    const newest = (a, b) => b.mtime - a.mtime;
     for (const [folder, source] of [[this.root, 'local'], [this.captureRoot, 'captured']]) {
       let names;
       try {
@@ -599,17 +696,24 @@ export class PocketMemoryStore {
       for (const name of names) {
         const filename = path.join(folder, name);
         try {
-          const info = await lstat(filename);
-          if (info.isFile() && !info.isSymbolicLink() && info.size <= 16 * 1024 * 1024) entries.push({ filename, source, mtime:info.mtimeMs });
+          const info = await lstat(filename, { bigint:true });
+          if (!validSessionFile(info)) continue;
+          const mtime = Number(info.mtimeNs / 1_000_000n) + Number(info.mtimeNs % 1_000_000n) / 1e6;
+          entries.push({ filename, source, info, mtime });
+          // Stable selection preserves the legacy tie order across both folders.
+          if (entries.length === 2 * RECALL_SESSION_LIMIT) entries.sort(newest).length = RECALL_SESSION_LIMIT;
         } catch {}
       }
     }
-    entries.sort((a, b) => b.mtime - a.mtime);
-    const records = await Promise.all(entries.slice(0, 500).map(async item => {
-      try { return { source:item.source, record:JSON.parse(await readFile(item.filename, 'utf8')) }; }
-      catch { return null; }
-    }));
-    return records.filter(Boolean);
+    entries.sort(newest);
+    for (const { filename, source, info } of entries.slice(0, RECALL_SESSION_LIMIT)) {
+      let record;
+      try { record = await readSessionFile(filename, info); }
+      catch { continue; }
+      if (typeof record?.id === 'string' && record.id.toLowerCase() === path.basename(filename).slice(8, -5).toLowerCase()) {
+        yield { source, record };
+      }
+    }
   }
 
   async #writeAtomic(filename, content) {

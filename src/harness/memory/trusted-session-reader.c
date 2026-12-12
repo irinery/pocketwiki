@@ -12,7 +12,6 @@
 #include <string.h>
 
 #define MAX_BYTES (16 * 1024 * 1024)
-#define UNKNOWN_SIZE (MAX_BYTES + 1)
 #define SESSION_LIMIT 500
 #define SESSION_NAME_SIZE 49
 
@@ -24,7 +23,7 @@ static int trusted_stat(int fd, int directory, struct stat *st) {
     return S_ISREG(st->st_mode) && st->st_nlink == 1 && st->st_size >= 0 && st->st_size <= MAX_BYTES;
 }
 
-static int open_beneath(char *part, int directory, int *result) {
+static int open_beneath(char *part, int directory, int *result, int *parent, char **name) {
     int dir = dup(3);
     *result = UNAVAILABLE;
     for (;;) {
@@ -36,14 +35,15 @@ static int open_beneath(char *part, int directory, int *result) {
         if (slash || directory) flags |= O_DIRECTORY;
         int next = openat(dir, part, flags);
         int open_error = errno;
-        close(dir);
         if (next < 0) {
+            close(dir);
             if (open_error == ENOENT) *result = MISSING;
             return -1;
         }
         struct stat st;
-        if (!trusted_stat(next, slash || directory, &st)) { close(next); return -1; }
-        if (!slash) return next;
+        if (!trusted_stat(next, slash || directory, &st)) { close(next); close(dir); return -1; }
+        if (!slash) { *parent = dir; *name = part; return next; }
+        close(dir);
         dir = next;
         part = slash + 1;
     }
@@ -60,21 +60,50 @@ static int write_output(const char *buffer, size_t size) {
     return 1;
 }
 
-static int read_file(int file, size_t expected) {
-    size_t total = 0;
-    char buffer[16384];
-    for (;;) {
-        ssize_t n = read(file, buffer, sizeof buffer);
+static int same_stat(const struct stat *a, const struct stat *b) {
+#ifdef __APPLE__
+    return a->st_dev == b->st_dev && a->st_ino == b->st_ino && a->st_mode == b->st_mode &&
+        a->st_uid == b->st_uid && a->st_gid == b->st_gid && a->st_nlink == b->st_nlink && a->st_size == b->st_size &&
+        a->st_mtimespec.tv_sec == b->st_mtimespec.tv_sec && a->st_mtimespec.tv_nsec == b->st_mtimespec.tv_nsec &&
+        a->st_ctimespec.tv_sec == b->st_ctimespec.tv_sec && a->st_ctimespec.tv_nsec == b->st_ctimespec.tv_nsec;
+#else
+    return a->st_dev == b->st_dev && a->st_ino == b->st_ino && a->st_mode == b->st_mode &&
+        a->st_uid == b->st_uid && a->st_gid == b->st_gid && a->st_nlink == b->st_nlink && a->st_size == b->st_size &&
+        a->st_mtim.tv_sec == b->st_mtim.tv_sec && a->st_mtim.tv_nsec == b->st_mtim.tv_nsec &&
+        a->st_ctim.tv_sec == b->st_ctim.tv_sec && a->st_ctim.tv_nsec == b->st_ctim.tv_nsec;
+#endif
+}
+
+/* Capture before emitting, then recheck the opened object and its directory entry. */
+static int read_file(int file, int parent, const char *name, const struct stat *selected, const char *session) {
+    struct stat before, named, after;
+    if (!trusted_stat(file, 0, &before) || (selected && !same_stat(selected, &before)) ||
+        fstatat(parent, name, &named, AT_SYMLINK_NOFOLLOW) || !same_stat(&before, &named)) return UNAVAILABLE;
+    size_t size = (size_t)before.st_size, total = 0;
+    char *buffer = malloc(size ? size : 1);
+    if (!buffer) return UNAVAILABLE;
+    int result = UNAVAILABLE;
+    while (total < size) {
+        ssize_t n = read(file, buffer + total, size - total);
         if (n < 0 && errno == EINTR) continue;
-        if (n < 0) return UNAVAILABLE;
-        if (!n) return total == expected || expected == UNKNOWN_SIZE ? 0 : UNAVAILABLE;
+        if (n <= 0) goto done;
         total += (size_t)n;
-        if (total > MAX_BYTES || total > expected || !write_output(buffer, (size_t)n)) return UNAVAILABLE;
     }
+    if (!trusted_stat(file, 0, &after) || !same_stat(&before, &after) ||
+        fstatat(parent, name, &named, AT_SYMLINK_NOFOLLOW) || !same_stat(&before, &named)) goto done;
+    if (session) {
+        const char length[] = { (char)(size >> 24), (char)(size >> 16), (char)(size >> 8), (char)size };
+        if (!write_output(session, 36) || !write_output(length, sizeof length)) goto done;
+    }
+    if (write_output(buffer, size)) result = 0;
+done:
+    free(buffer);
+    return result;
 }
 
 struct candidate {
     struct timespec mtime;
+    struct stat observed;
     char name[SESSION_NAME_SIZE + 1];
 };
 
@@ -83,6 +112,27 @@ static int compare_candidates(const struct candidate *a, const struct candidate 
     if (a->mtime.tv_nsec != b->mtime.tv_nsec) return a->mtime.tv_nsec > b->mtime.tv_nsec ? -1 : 1;
     return strcmp(a->name, b->name);
 }
+
+/* Max-heap: the least preferred selected session remains at the root. */
+static void heap_up(struct candidate *items, size_t pos) {
+    while (pos > 0) {
+        size_t parent = (pos - 1) / 2;
+        if (compare_candidates(&items[pos], &items[parent]) <= 0) break;
+        struct candidate tmp = items[pos]; items[pos] = items[parent]; items[parent] = tmp;
+        pos = parent;
+    }
+}
+static void heap_down(struct candidate *items, size_t count, size_t pos) {
+    for (;;) {
+        size_t left = pos * 2 + 1, worst = pos, right = left + 1;
+        if (left < count && compare_candidates(&items[left], &items[worst]) > 0) worst = left;
+        if (right < count && compare_candidates(&items[right], &items[worst]) > 0) worst = right;
+        if (worst == pos) return;
+        struct candidate tmp = items[pos]; items[pos] = items[worst]; items[worst] = tmp;
+        pos = worst;
+    }
+}
+static int compare_sort(const void *a, const void *b) { return compare_candidates(a, b); }
 
 static int session_name(const char *name) {
     if (strlen(name) != SESSION_NAME_SIZE || strncmp(name, "session-", 8) || strcmp(name + 44, ".json")) return 0;
@@ -116,31 +166,22 @@ static int scan_sessions(int captures) {
 #else
         struct candidate item = { .mtime = st.st_mtim };
 #endif
+        item.observed = st;
         memcpy(item.name, entry->d_name, sizeof item.name);
-        size_t pos = count < SESSION_LIMIT ? count : SESSION_LIMIT - 1;
-        if (count == SESSION_LIMIT && compare_candidates(&item, &candidates[pos]) >= 0) continue;
-        while (pos > 0 && compare_candidates(&item, &candidates[pos - 1]) < 0) {
-            candidates[pos] = candidates[pos - 1];
-            --pos;
+        if (count < SESSION_LIMIT) {
+            candidates[count] = item;
+            heap_up(candidates, count++);
+        } else if (compare_candidates(&item, &candidates[0]) < 0) {
+            candidates[0] = item;
+            heap_down(candidates, count, 0);
         }
-        candidates[pos] = item;
-        if (count < SESSION_LIMIT) ++count;
     }
+    qsort(candidates, count, sizeof candidates[0], compare_sort);
     for (size_t i = 0; !result && i < count; ++i) {
         const char *name = candidates[i].name;
         int file = openat(dirfd(dir), name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
         if (file < 0) { result = UNAVAILABLE; break; }
-        struct stat st;
-        if (!trusted_stat(file, 0, &st)) {
-            close(file);
-            result = UNAVAILABLE;
-            break;
-        }
-        size_t size = (size_t)st.st_size;
-        /* Each frame contains the session UUID, a big-endian byte count and the file bytes. */
-        const char length[] = { (char)(size >> 24), (char)(size >> 16), (char)(size >> 8), (char)size };
-        if (!write_output(name + 8, 36) || !write_output(length, sizeof length)) result = UNAVAILABLE;
-        else result = read_file(file, size);
+        result = read_file(file, dirfd(dir), name, &candidates[i].observed, name + 8);
         close(file);
     }
     closedir(dir);
@@ -158,7 +199,18 @@ static int scan_namespace(int directory) {
     if (captures < 0) return errno == ENOENT ? 0 : UNAVAILABLE;
     struct stat st;
     if (!trusted_stat(captures, 1, &st)) { close(captures); return UNAVAILABLE; }
-    return scan_sessions(captures);
+    struct stat named, after;
+    if (fstatat(directory, "captures", &named, AT_SYMLINK_NOFOLLOW) || !same_stat(&st, &named)) { close(captures); return UNAVAILABLE; }
+    int held = dup(captures);
+    if (held < 0) { close(captures); return UNAVAILABLE; }
+    int result = scan_sessions(captures);
+    if (!trusted_stat(held, 1, &after) || !same_stat(&st, &after) ||
+        fstatat(directory, "captures", &named, AT_SYMLINK_NOFOLLOW) || !same_stat(&st, &named)) result = UNAVAILABLE;
+    close(held);
+    for (size_t i = 0; i < sizeof intents / sizeof intents[0]; ++i) {
+        if (!fstatat(directory, intents[i], &named, AT_SYMLINK_NOFOLLOW) || errno != ENOENT) return UNAVAILABLE;
+    }
+    return result;
 }
 
 int main(int argc, char **argv) {
@@ -167,9 +219,33 @@ int main(int argc, char **argv) {
     int scan = !strcmp(argv[1], "scan");
     if (!scan && strcmp(argv[1], "read")) return UNAVAILABLE;
     int result;
-    int fd = open_beneath(argv[2], scan, &result);
-    if (fd < 0) return result;
-    result = scan ? scan_namespace(fd) : read_file(fd, UNKNOWN_SIZE);
+    char *path = strdup(argv[2]);
+    char *verify_path = strdup(argv[2]);
+    if (!path || !verify_path) { free(path); free(verify_path); return UNAVAILABLE; }
+    int parent = -1;
+    char *name = NULL;
+    int fd = open_beneath(path, scan, &result, &parent, &name);
+    if (fd < 0) { free(path); free(verify_path); return result; }
+    struct stat opened, named, after;
+    if (!trusted_stat(fd, scan, &opened) || fstatat(parent, name, &named, AT_SYMLINK_NOFOLLOW) || !same_stat(&opened, &named)) result = UNAVAILABLE;
+    else result = scan ? scan_namespace(fd) : read_file(fd, parent, name, &opened, NULL);
+    if (result == 0 && (!trusted_stat(fd, scan, &after) || !same_stat(&opened, &after) || fstatat(parent, name, &named, AT_SYMLINK_NOFOLLOW) || !same_stat(&opened, &named))) result = UNAVAILABLE;
+    if (result == 0) {
+        int verified_parent = -1, verify_result;
+        char *verified_name = NULL;
+        int verified = open_beneath(verify_path, scan, &verify_result, &verified_parent, &verified_name);
+        if (verified < 0) result = UNAVAILABLE;
+        else {
+            struct stat checked, entry;
+            if (!trusted_stat(verified, scan, &checked) || !same_stat(&opened, &checked) ||
+                fstatat(verified_parent, verified_name, &entry, AT_SYMLINK_NOFOLLOW) || !same_stat(&opened, &entry)) result = UNAVAILABLE;
+            close(verified_parent);
+            close(verified);
+        }
+    }
+    close(parent);
     close(fd);
+    free(path);
+    free(verify_path);
     return result;
 }

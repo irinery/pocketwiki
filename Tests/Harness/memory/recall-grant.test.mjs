@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { MemoryHarnessService } from '../../../src/harness/memory/service.mjs';
 import { memoryNamespacePath, rankMemoryRecall } from '../../../src/memory/store.mjs';
+import { withTrustedMemoryRecall } from '../../../src/harness/memory/trusted-session-reader.mjs';
 import { fixtureRecallGrant } from './recall-grant-fixture.mjs';
 
 const id = (group, n) => `${group}0000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -226,4 +227,34 @@ test('legacy ranking still prefers local records and includes the legacy note', 
   ], { maxCharacters:5_000, limit:3, unicodeScalars:false, note:'legacy note' });
   assert.deepEqual(result.hits, [{ source:'local', id:id(4, 1), score:2, snippet:'[user] postgres beta local' }]);
   assert.match(result.context, /^Fonte: MEMORY\.md\nlegacy note\n/);
+});
+
+test('recall refuses to publish when the granted directory changes during ranking', async () => {
+  const root = await tempRoot();
+  await seedSession(root, namespace, 1, 'postgres');
+  let consumed = false;
+  await assert.rejects(withTrustedMemoryRecall(fixtureRecallGrant(root).withRecallGrant, { namespace }, {
+    authorize:async () => {},
+    read:async (records) => {
+      assert.equal((await Array.fromAsync(records)).length, 1);
+      consumed = true;
+      await mkdir(path.join(root, 'changed'), { mode:0o700 });
+      return 'stale';
+    }
+  }), { code:'ERR_UNAVAILABLE' });
+  assert.equal(consumed, true);
+});
+
+test('recall refuses a partial consumer before the final scan status', async () => {
+  const root = await tempRoot();
+  await seedSession(root, namespace, 1, 'postgres');
+  let consumed = false;
+  await assert.rejects(withTrustedMemoryRecall(fixtureRecallGrant(root).withRecallGrant, { namespace }, {
+    authorize:async () => {},
+    read:async (records) => {
+      consumed = !(await records.next()).done;
+      return 'partial';
+    }
+  }), { code:'ERR_UNAVAILABLE' });
+  assert.equal(consumed, true);
 });
