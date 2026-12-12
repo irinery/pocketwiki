@@ -5,14 +5,17 @@ import Foundation
 @MainActor
 struct ComposerNativeSelection {
     let port: any ComposerUploadPort
+    let scopeRevision: () -> UUID
     var select: () -> URL? = { ComposerNativeSelection.pickFile() }
     var accept: (ComposerUploadPreview) throws -> Bool = { try ComposerNativeSelection.showPreview($0) }
 
     func run() async throws -> Data? {
+        let scope = scopeRevision()
         guard let url = select() else { return nil }
+        guard scopeRevision() == scope else { throw ComposerNativeSelectionError.scopeChanged }
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
-        return try await ComposerSelectionFlow(port: port, accept: accept).run(url: url)
+        return try await ComposerSelectionFlow(port: port, accept: accept, scopeRevision: scopeRevision).run(url: url)
     }
 
     private static func pickFile() -> URL? {
