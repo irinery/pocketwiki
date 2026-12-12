@@ -10,6 +10,7 @@ import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { runWithinDeadline, requireProcessListing } from './deadline-sync.mjs';
 import { targetIdentity, assertSameIdentity, assertUIHostIdentity } from './gate-aggregator.mjs';
+import { readDependencyPins } from './dependency-pins.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -20,20 +21,30 @@ const stage = args.stage;
 const surface = args.surface;
 const reportDir = args.reportDir;
 const stageNumber = Number(stage.slice(1));
-const reportName = stage.toLowerCase() + '-' + surface + '.json';
+const shardName = stage.toLowerCase() + '-' + surface;
+const reportPath = path.join(reportDir, shardName + '.json');
+const artifactDir = path.join(reportDir, shardName);
 let exitCode = 0;
 let tempHome;
 
 try {
-  // Invalidate previous output before any preflight can fail.
-  await rm(path.join(reportDir, reportName), { force: true });
-  await rm(path.join(reportDir, stage.toLowerCase() + '-' + surface), { recursive: true, force: true });
+  if (args.retainWorkdir) {
+    // Reserve a fresh directory without invalidating anyone else's reports.
+    await mkdir(reportDir, { mode: 0o700 }).catch((error) => {
+      if (error.code === 'EEXIST') throw configError('--retain-workdir exige um --report-dir novo');
+      throw error;
+    });
+  } else {
+    // Invalidate previous output before any preflight can fail.
+    await rm(reportPath, { force: true });
+    await rm(artifactDir, { recursive: true, force: true });
+  }
   requireProcessListing();
   const kernelRoot = process.env.POCKETKERNEL_NH00_ROOT || path.resolve(root, '../pocketkernel-nh00');
   const middlewareRoot = process.env.MIDDLEWAREAUTH_NHTEST_ROOT || path.resolve(root, '../middlewareAuth');
   const targetSHA = gitSHA(root);
   const identity = await targetIdentity(root, kernelRoot, middlewareRoot, targetSHA, stage);
-  const baseSHAs = parsePinnedSHAs(await readFile(path.join(root, 'docs/rfcs/new-harness/nhtest-base-shas.md'), 'utf8'));
+  const baseSHAs = await readDependencyPins(root, stage);
   if (identity.pocketkernel_sha !== baseSHAs.pocketkernel || identity.middlewareauth_sha !== baseSHAs.middlewareauth) throw configError('SHA de dependência diferente do pin ativo');
   const matrix = JSON.parse(await readFile(matrixPath, 'utf8'));
   const selected = selectedPairs(stageNumber, surface, matrix);
@@ -42,7 +53,6 @@ try {
 
   await mkdir(reportDir, { recursive: true });
   tempHome = await mkdtemp(path.join(os.tmpdir(), 'nh-test-runtime-'));
-  const artifactDir = path.join(reportDir, stage.toLowerCase() + '-' + surface);
   await mkdir(artifactDir, { recursive: true });
 
   const cases = [];
@@ -61,7 +71,7 @@ try {
     if (result.configurationError) exitCode = 2;
   }
 
-  const junitName = stage.toLowerCase() + '-' + surface + '.junit.xml';
+  const junitName = shardName + '.junit.xml';
   const failures = cases.filter((item) => item.status !== 'passed').length;
   const junit = '<?xml version="1.0" encoding="UTF-8"?>\n' +
     '<testsuite name="NH-TEST ' + xmlEscape(stage + '/' + surface) + '" tests="' + cases.length + '" failures="' + failures + '" errors="0" skipped="0">\n' +
@@ -82,7 +92,6 @@ try {
     cases,
     exit_code: exitCode
   };
-  const reportPath = path.join(reportDir, reportName);
   await writeFile(reportPath, JSON.stringify(report, null, 2) + '\n');
   console.log('NH-TEST report: ' + reportPath);
   for (const result of cases) console.log(result.id + '/' + result.surface + ': ' + result.status);
@@ -90,16 +99,18 @@ try {
   exitCode = error.exitCode || 2;
   process.stderr.write('NH-TEST configuration failure: ' + error.message + '\n');
 } finally {
-  if (tempHome) await removeIsolatedHome(tempHome);
+  if (tempHome && args.retainWorkdir) console.error('NH-TEST workspace mantido localmente: ' + tempHome);
+  else if (tempHome) await removeIsolatedHome(tempHome);
 }
 process.exitCode = exitCode;
 
 function parseArgs(values) {
-  const parsed = { stage: null, surface: 'all', reportDir: null };
+  const parsed = { stage: null, surface: 'all', reportDir: null, retainWorkdir: false };
   for (let i = 0; i < values.length; i += 1) {
     if (values[i] === '--stage') parsed.stage = values[++i];
     else if (values[i] === '--surface') parsed.surface = values[++i];
     else if (values[i] === '--report-dir') parsed.reportDir = values[++i];
+    else if (values[i] === '--retain-workdir') parsed.retainWorkdir = true;
     else throw configError('argumento desconhecido: ' + values[i]);
   }
   if (!/^E[0-6]$/.test(parsed.stage || '')) throw configError('use --stage E0..E6');
@@ -216,7 +227,7 @@ async function runRuntimeUI(surface, artifactDir, tempHome, targetSHA, identity)
   const launch = surface === 'macos' ? superviseMacHost : runWithinDeadline;
   const timeout = surface === 'macos' ? 60 * 60_000 : 20 * 60_000;
   const result = await launch(process.execPath, [host, '--surface', surface, '--report-dir', output], {
-    cwd: source, env: { ...isolatedEnvironment(tempHome), NH_REPLAY_NONCE: nonce, POCKETKERNEL_NH00_ROOT: process.env.POCKETKERNEL_NH00_ROOT || path.resolve(root, '../pocketkernel-nh00'), MIDDLEWAREAUTH_NHTEST_ROOT: process.env.MIDDLEWAREAUTH_NHTEST_ROOT || path.resolve(root, '../middlewareAuth') }, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024
+    cwd: source, env: { ...isolatedEnvironment(tempHome), NH_TEST_STAGE: stage, NH_REPLAY_NONCE: nonce, POCKETKERNEL_NH00_ROOT: process.env.POCKETKERNEL_NH00_ROOT || path.resolve(root, '../pocketkernel-nh00'), MIDDLEWAREAUTH_NHTEST_ROOT: process.env.MIDDLEWAREAUTH_NHTEST_ROOT || path.resolve(root, '../middlewareAuth') }, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024
   }, Date.now() + timeout, timeout);
   const log = 'ui-0002-' + surface + '.log';
   await writeFile(path.join(artifactDir, log), redact((result.stdout || '') + '\n' + (result.stderr || result.error?.message || '')));
@@ -253,6 +264,7 @@ async function runLegacy(surface, artifactDir, tempHome, deadline, targetSHA) {
       cwd: macSource,
       env: {
         ...isolatedEnvironment(tempHome),
+        NH_TEST_STAGE: stage,
         POCKETWIKI_XCODE_DEVELOPER_DIR: process.env.POCKETWIKI_XCODE_DEVELOPER_DIR || '',
         POCKETKERNEL_NH00_ROOT: process.env.POCKETKERNEL_NH00_ROOT || path.resolve(root, '../pocketkernel-nh00'),
         MIDDLEWAREAUTH_NHTEST_ROOT: process.env.MIDDLEWAREAUTH_NHTEST_ROOT || path.resolve(root, '../middlewareAuth')
@@ -327,6 +339,7 @@ async function runLegacy(surface, artifactDir, tempHome, deadline, targetSHA) {
     cwd: webSource,
     env: {
       ...env,
+      NH_TEST_STAGE: stage,
       PLAYWRIGHT_BROWSERS_PATH: browserPath,
       NH_TEST_ARTIFACT_DIR: artifactDir,
       POCKETKERNEL_NH00_ROOT: process.env.POCKETKERNEL_NH00_ROOT || path.resolve(root, '../pocketkernel-nh00'),
@@ -389,12 +402,6 @@ async function cloneGitSnapshot(repository, sha, destination) {
 function ensureCleanTree(cwd, label) {
   const result = spawnSync('git', ['-C', cwd, 'status', '--porcelain=v1', '--untracked-files=no'], { encoding: 'utf8' });
   if (result.status !== 0 || result.stdout.trim()) throw configError(label + ' tracked files are dirty; refusing to emit a misleading SHA report');
-}
-function parsePinnedSHAs(text) {
-  const pocketkernel = text.match(/PocketKernel: \x60([a-f0-9]{40})\x60/);
-  const middleware = text.match(/MiddlewareAuth: \x60([a-f0-9]{40})\x60/);
-  if (!pocketkernel || !middleware) throw configError('registro de bases NH-TEST incompleto');
-  return { pocketkernel: pocketkernel[1], middlewareauth: middleware[1] };
 }
 function configError(message) { return Object.assign(new Error(message), { exitCode: 2 }); }
 function xmlEscape(value) { return String(value).replace(/[<>&"']/g, (character) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' })[character]); }

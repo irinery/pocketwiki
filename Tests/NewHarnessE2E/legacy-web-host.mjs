@@ -1,4 +1,5 @@
 import { exportGitSnapshot } from './git-snapshot.mjs';
+import { readDependencyPins } from './dependency-pins.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { watch } from 'node:fs';
@@ -258,9 +259,7 @@ try {
 async function startRealBridges(tempRoot, wikiRoot) {
   const kernelRoot = process.env.POCKETKERNEL_NH00_ROOT || path.resolve(root, '../pocketkernel-nh00');
   const middlewareRoot = process.env.MIDDLEWAREAUTH_NHTEST_ROOT || path.resolve(root, '../middlewareAuth');
-  const pinned = await readFile(path.join(root, 'docs/rfcs/new-harness/nhtest-base-shas.md'), 'utf8');
-  const kernelSHA = pinned.match(/PocketKernel: \x60([a-f0-9]{40})\x60/)?.[1];
-  const middlewareSHA = pinned.match(/MiddlewareAuth: \x60([a-f0-9]{40})\x60/)?.[1];
+  const { pocketkernel: kernelSHA, middlewareauth: middlewareSHA } = await readDependencyPins(root, process.env.NH_TEST_STAGE);
   assert(kernelSHA && gitSHA(kernelRoot) === kernelSHA, 'PocketKernel checkout differs from the registered immutable SHA');
   assert(middlewareSHA && gitSHA(middlewareRoot) === middlewareSHA, 'MiddlewareAuth checkout differs from the registered immutable SHA');
   const kernelSource = await exportGitSnapshot(kernelRoot, kernelSHA, path.join(tempRoot, 'sources', 'pocketkernel'));
