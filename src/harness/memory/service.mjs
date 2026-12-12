@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { chmod, lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { PocketMemoryStore, memoryNamespacePath, validateMemoryEvents } from '../../memory/store.mjs';
+import { PocketMemoryStore, memoryNamespacePath, rankMemoryRecall, validateMemoryEvents } from '../../memory/store.mjs';
+import { withTrustedMemoryRecall } from './trusted-session-reader.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const MAX_IMPORT_BYTES = 16 * 1024 * 1024;
@@ -156,7 +157,9 @@ function validateIOError(cause, fallback = 'ERR_UNAVAILABLE') {
 }
 
 export class MemoryHarnessService {
-  constructor({ root, now = () => Date.now(), pageSize = 100, policy, association } = {}) {
+  #withRecallGrant;
+
+  constructor({ root, now = () => Date.now(), pageSize = 100, policy, association, withRecallGrant } = {}) {
     if (typeof root !== 'string' || !root) throw error('ERR_INVALID', 'Memory store root is required');
     if (typeof now !== 'function' || !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100) {
       throw error('ERR_INVALID', 'Memory service configuration is invalid');
@@ -166,8 +169,10 @@ export class MemoryHarnessService {
     this.pageSize = pageSize;
     if (policy !== undefined && typeof policy !== 'function') throw error('ERR_INVALID', 'Memory policy port is invalid');
     if (association !== undefined && typeof association !== 'function') throw error('ERR_INVALID', 'Memory association port is invalid');
+    if (withRecallGrant !== undefined && typeof withRecallGrant !== 'function') throw error('ERR_INVALID', 'Memory recall grant port is invalid');
     this.policy = policy;
     this.association = association;
+    this.#withRecallGrant = withRecallGrant;
   }
 
   async #authorize(auth, namespace, scope, options = {}) {
@@ -209,11 +214,21 @@ export class MemoryHarnessService {
     if (typeof question !== 'string' || !question.trim() || [...question].length > 2_000) {
       throw error('ERR_INVALID', 'Memory question is invalid');
     }
-    await this.#authorize(auth, namespace, 'context.read', { personal:include_personal_note });
-    const store = await this.#storeFor(namespace);
-    const note = include_personal_note ? await store.scopedNoteGet(namespace) : undefined;
-    let result;
-    try { result = await store.scopedRecall(question, { maxCharacters:5_000, limit:note?.content ? 2 : 3, includeNote:false, unicodeScalars:true }); }
+    const scope = 'context.read';
+    const identity = auth && Object.freeze({ ...auth,
+      scopes:Array.isArray(auth.scopes) ? Object.freeze([...auth.scopes]) : auth.scopes });
+    const principal_id = identity?.principal_id;
+    let result, note;
+    try {
+      ({ result, note } = await withTrustedMemoryRecall(this.#withRecallGrant,
+        { principal_id, namespace, scope, personal:include_personal_note }, {
+          authorize:() => this.#authorize(identity, namespace, scope, { personal:include_personal_note }),
+          read:async (records, note) => ({
+            result:await rankMemoryRecall(question, records, { maxCharacters:5_000, limit:note?.content ? 2 : 3, unicodeScalars:true }),
+            note
+          })
+        }));
+    }
     catch (cause) { throw validateIOError(cause); }
     const hits = result.hits.map((hit) => {
       const snippet = utf8Prefix(cleanContext(hit.snippet), 4_096);

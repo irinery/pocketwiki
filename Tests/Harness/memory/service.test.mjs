@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { MemoryHarnessService } from '../../../src/harness/memory/service.mjs';
+import { fixtureRecallGrant } from './recall-grant-fixture.mjs';
 
 const environmentA = '10000000-0000-4000-8000-000000000001';
 const environmentB = '10000000-0000-4000-8000-000000000002';
@@ -17,7 +18,7 @@ const fixturePolicy = async () => true; // Boundary substitute; AUTH-REAL requir
 async function fixture(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'pocketwiki-memory-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  return { root, memory: new MemoryHarnessService({ root, policy:fixturePolicy, association:fixturePolicy }) };
+  return { root, memory: new MemoryHarnessService({ root, ...fixtureRecallGrant(root), policy:fixturePolicy, association:fixturePolicy }) };
 }
 
 function auth(environmentId = environmentA, extra = {}) {
@@ -71,7 +72,7 @@ test('01-02 reenvio após perda de ack e restart preserva uma mensagem e accepte
   const { root, memory } = await fixture(t);
   const batch = [event()];
   const accepted = await memory.captureScoped(auth(), { namespace:namespace(), events:batch });
-  const restarted = new MemoryHarnessService({ root, policy:fixturePolicy, association:fixturePolicy });
+  const restarted = new MemoryHarnessService({ root, ...fixtureRecallGrant(root), policy:fixturePolicy, association:fixturePolicy });
   const retried = await restarted.captureScoped(auth(), { namespace:namespace(), events:batch });
   assert.deepEqual(retried, accepted);
   const recalled = await restarted.recallScoped(auth(), {
@@ -411,7 +412,7 @@ test('intenção de captura pendente bloqueia leitura e escrita após restart se
   const folder = path.join(root, 'v2', environmentA, 'projects', projectA);
   const pending = { events:[{ ...event(), sequence:1 }], ledger:{ sequence:1, accepted_keys:{ [`${sessionA}:prompt-1`]:1 } } };
   await writeFile(path.join(folder, '.capture-intent.json'), JSON.stringify(pending));
-  const restarted = new MemoryHarnessService({ root, policy:fixturePolicy, association:fixturePolicy });
+  const restarted = new MemoryHarnessService({ root, ...fixtureRecallGrant(root), policy:fixturePolicy, association:fixturePolicy });
   const journal = await readFile(path.join(folder, '.capture-intent.json'), 'utf8');
   await assert.rejects(restarted.recallScoped(auth(), {
     ...recallScope(namespace()), question:'postgres', include_personal_note:false
@@ -578,7 +579,7 @@ test('import interrompido fica bloqueado sem criar sessões', async (t) => {
   const record = { schema_version:1, id:sessionA, created_at:'1970-01-01T00:00:00.000Z',
     updated_at:'1970-01-01T00:00:00.000Z', messages:[{ role:'user', content:'import retomado postgres' }], events:[] };
   await writeFile(path.join(folder, '.import-intent.json'), JSON.stringify({ records:[record] }));
-  const reopened = new MemoryHarnessService({ root, policy:fixturePolicy, association:fixturePolicy });
+  const reopened = new MemoryHarnessService({ root, ...fixtureRecallGrant(root), policy:fixturePolicy, association:fixturePolicy });
   const journal = await readFile(path.join(folder, '.import-intent.json'), 'utf8');
   await assert.rejects(reopened.recallScoped(auth(), { ...recallScope(namespace()), question:'import retomado', include_personal_note:false }), { code:'ERR_MEMORY_UNAVAILABLE' });
   assert.equal(await readFile(path.join(folder, '.import-intent.json'), 'utf8'), journal);
@@ -626,7 +627,7 @@ test('SIGKILL durante import preserva journal e bloqueia replay sem sessões par
     assert.equal(new Set(intent.records.map((record) => record.id)).size, 500);
     assert.deepEqual(await readdir(path.join(folder, 'captures')), []);
   });
-  const reopened = new MemoryHarnessService({ root, policy:fixturePolicy, association:fixturePolicy });
+  const reopened = new MemoryHarnessService({ root, ...fixtureRecallGrant(root), policy:fixturePolicy, association:fixturePolicy });
   const journal = await readFile(path.join(folder, '.import-intent.json'), 'utf8');
   await assert.rejects(reopened.recallScoped(auth(), { ...recallScope(namespace()), question:'postgres import', include_personal_note:false }), { code:'ERR_MEMORY_UNAVAILABLE' });
   assert.equal(await readFile(path.join(folder, '.import-intent.json'), 'utf8'), journal);
@@ -648,7 +649,7 @@ test('SIGKILL durante captura preserva journal e bloqueia replay sem sessões pa
     assert.equal(new Set(intent.events.map((event) => event.session_id)).size, 32);
     assert.deepEqual(await readdir(path.join(folder, 'captures')), []);
   });
-  const reopened = new MemoryHarnessService({ root, policy:fixturePolicy, association:fixturePolicy });
+  const reopened = new MemoryHarnessService({ root, ...fixtureRecallGrant(root), policy:fixturePolicy, association:fixturePolicy });
   const journal = await readFile(path.join(folder, '.capture-intent.json'), 'utf8');
   await assert.rejects(reopened.recallScoped(auth(), { ...recallScope(namespace()), question:'postgres', include_personal_note:false }), { code:'ERR_MEMORY_UNAVAILABLE' });
   assert.equal(await readFile(path.join(folder, '.capture-intent.json'), 'utf8'), journal);

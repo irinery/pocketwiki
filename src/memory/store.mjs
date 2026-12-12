@@ -133,6 +133,48 @@ export function validateMemoryEvents(events, { unicodeScalars = false } = {}) {
   });
 }
 
+export async function rankMemoryRecall(question, candidates, { maxCharacters, limit, unicodeScalars, note = '' }) {
+  const terms = words(question);
+  const blocks = [];
+  let remaining = maxCharacters;
+  if (note) {
+    const block = `Fonte: MEMORY.md\n${note}`.slice(0, Math.min(3000, remaining));
+    blocks.push(block);
+    remaining -= block.length;
+  }
+  const byID = new Map();
+  for await (const { source, record } of candidates) {
+    if (!UUID.test(record?.id || '') || !Array.isArray(record.messages)) continue;
+    const sessionID = record.id.toLowerCase();
+    const messages = record.messages.slice(-500).filter(item =>
+      ['user', 'assistant'].includes(item?.role) && typeof item.content === 'string'
+    );
+    let best = { score:0, index:-1 };
+    messages.forEach((message, index) => {
+      const rank = score(message.content, terms);
+      if (rank >= best.score && rank > 0) best = { score:rank, index };
+    });
+    if (best.index < 0) continue;
+    const excerptText = messages.slice(Math.max(0, best.index - 1), Math.min(messages.length, best.index + 2))
+      .map(item => `[${item.role}] ${item.content}`).join('\n\n');
+    const excerpt = unicodeScalars ? [...excerptText].slice(0, 2200).join('') : excerptText.slice(0, 2200);
+    const candidate = { source, id:sessionID, score:best.score, excerpt,
+      updated:Date.parse(record.updated_at || record.created_at) || 0 };
+    const prior = byID.get(sessionID);
+    if (!prior || candidate.score > prior.score || (candidate.score === prior.score && source === 'local')) {
+      byID.set(sessionID, candidate);
+    }
+  }
+  const hits = [...byID.values()].sort((a, b) => b.score - a.score || b.updated - a.updated || a.id.localeCompare(b.id)).slice(0, limit);
+  for (const hit of hits) {
+    if (remaining <= 0) break;
+    const block = `Fonte: ${hit.source}/session-${hit.id}.json\n${hit.excerpt}`.slice(0, remaining);
+    blocks.push(block);
+    remaining -= block.length;
+  }
+  return { context:blocks.join('\n\n---\n\n'), hits:hits.map(({ source, id, score, excerpt }) => ({ source, id, score, snippet:excerpt })) };
+}
+
 export class PocketMemoryStore {
   constructor(root) {
     this.root = path.resolve(root);
@@ -320,14 +362,6 @@ export class PocketMemoryStore {
       await this.#recoverNoteIntent();
       await this.#recoverCaptureIntent();
       await this.#recoverImportIntent();
-    });
-  }
-
-  scopedRecall(question, options) {
-    return serializeWrite(`${this.root}:capture`, async () => {
-      await this.#recoverCaptureIntent();
-      await this.#recoverImportIntent();
-      return this.#recall(question, options);
     });
   }
 
@@ -547,47 +581,9 @@ export class PocketMemoryStore {
 
   async #recall(question, { maxCharacters = 5000, limit = 3, includeNote = true, unicodeScalars = false } = {}) {
     if (typeof question !== 'string' || !question.trim() || (unicodeScalars ? [...question].length : question.length) > 2000) throw new Error('invalid_question');
-    const terms = words(question);
-    const blocks = [];
-    let remaining = maxCharacters;
     const note = includeNote ? (await this.#readNote()).trim() : '';
-    if (note) {
-      const block = `Fonte: MEMORY.md\n${note}`.slice(0, Math.min(3000, remaining));
-      blocks.push(block);
-      remaining -= block.length;
-    }
     const candidates = await this.#sessionCandidates();
-    const byID = new Map();
-    for (const { source, record } of candidates) {
-      if (!UUID.test(record?.id || '') || !Array.isArray(record.messages)) continue;
-      const sessionID = record.id.toLowerCase();
-      const messages = record.messages.slice(-500).filter(item =>
-        ['user', 'assistant'].includes(item?.role) && typeof item.content === 'string'
-      );
-      let best = { score:0, index:-1 };
-      messages.forEach((message, index) => {
-        const rank = score(message.content, terms);
-        if (rank >= best.score && rank > 0) best = { score:rank, index };
-      });
-      if (best.index < 0) continue;
-      const excerptText = messages.slice(Math.max(0, best.index - 1), Math.min(messages.length, best.index + 2))
-        .map(item => `[${item.role}] ${item.content}`).join('\n\n');
-      const excerpt = unicodeScalars ? [...excerptText].slice(0, 2200).join('') : excerptText.slice(0, 2200);
-      const candidate = { source, id:sessionID, score:best.score, excerpt,
-        updated:Date.parse(record.updated_at || record.created_at) || 0 };
-      const prior = byID.get(sessionID);
-      if (!prior || candidate.score > prior.score || (candidate.score === prior.score && source === 'local')) {
-        byID.set(sessionID, candidate);
-      }
-    }
-    const hits = [...byID.values()].sort((a, b) => b.score - a.score || b.updated - a.updated || a.id.localeCompare(b.id)).slice(0, limit);
-    for (const hit of hits) {
-      if (remaining <= 0) break;
-      const block = `Fonte: ${hit.source}/session-${hit.id}.json\n${hit.excerpt}`.slice(0, remaining);
-      blocks.push(block);
-      remaining -= block.length;
-    }
-    return { context:blocks.join('\n\n---\n\n'), hits:hits.map(({ source, id, score, excerpt }) => ({ source, id, score, snippet:excerpt })) };
+    return rankMemoryRecall(question, candidates, { maxCharacters, limit, unicodeScalars, note });
   }
 
   async #sessionCandidates() {

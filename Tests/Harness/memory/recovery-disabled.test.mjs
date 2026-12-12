@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile, symlink, readdir, mkdir } from 'node:
 import os from 'node:os';
 import path from 'node:path';
 import { MemoryHarnessService } from '../../../src/harness/memory/service.mjs';
+import { fixtureRecallGrant } from './recall-grant-fixture.mjs';
 import { PocketMemoryStore } from '../../../src/memory/store.mjs';
 
 const environment = '10000000-0000-4000-8000-000000000001';
@@ -13,7 +14,7 @@ const principal = '50000000-0000-4000-8000-000000000001';
 const namespace = { environment_id:environment, project_id:project, thread_id:thread, schema_version:2, note_revision:0 };
 const identity = { principal_id:principal, environment_id:environment, aggregate_id:project,
   thread_id:thread, scopes:['memory.write', 'context.read', 'memory.personal.read'] };
-const makeService = root => new MemoryHarnessService({ root, policy:async () => true, association:async () => true });
+const makeService = root => new MemoryHarnessService({ root, ...fixtureRecallGrant(root), policy:async () => true, association:async () => true });
 
 async function fixture(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'memory-recovery-disabled-'));

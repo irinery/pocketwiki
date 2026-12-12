@@ -5,6 +5,7 @@ import { spawn, fork } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { MemoryHarnessService } from '../../../src/harness/memory/service.mjs';
+import { fixtureRecallGrant } from './recall-grant-fixture.mjs';
 
 const executable = process.env.SWIFT_MEMORY_BINARY;
 const environment = '10000000-0000-4000-8000-000000000001';
@@ -18,7 +19,7 @@ const next = (child) => new Promise((resolve, reject) => { child.once('message',
 async function fixture(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'memory-interop-'));
   t.after(() => rm(root, { recursive:true, force:true }));
-  return { root, service:new MemoryHarnessService({ root, policy:async () => true, association:async () => true }) };
+  return { root, service:new MemoryHarnessService({ root, ...fixtureRecallGrant(root), policy:async () => true, association:async () => true }) };
 }
 
 test('JS e Swift leem a mesma nota, CAS e journal de eventos', { skip:!executable }, async (t) => {
