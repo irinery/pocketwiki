@@ -103,3 +103,82 @@ GOPROXY=off MIDDLEWARE_PRIVATE_BINARY="$proof_root/middleware" \
 - PocketWiki `be5e7f21b249cd90cee1f48b92c712910c70749a`. `node --test Tests/NewHarnessE2E/dependency-pins.test.mjs Tests/NewHarnessE2E/retained-workdir.test.mjs` passou 2/2. Executor, agregador, hosts legados e host de UI do runtime leem os pins da etapa. O registro de E2 fica em `e2-dependency-pins.json` e será preenchido com as dependências finais depois da integração. Nova execução pelo CLI com os checkouts candidatos saiu 2 no executor e 1 no agregador, ambos por falta do manifesto de fixtures E2. Nenhum par rodou.
 - PocketWiki `0fc14295842fb6a2343bdff05bb9c4b41d90ca7f`. `node --test Tests/Harness/composer/native-preview-store.test.mjs Tests/Harness/composer/object-broker.test.mjs Tests/Harness/composer/upload-http.test.mjs` passou 5/5. A porta privada de seleção mostrou os bytes e só os persistiu após confirmação do hash. O host autenticado de produção e o seletor da interface seguem pendentes.
 - PocketKernel `b185e2b4eaa1a43b96613369076edf0aaf45d14d` e MiddlewareAuth `acbb4425802801dedbcf2d728b5b28d93696b02f`. Reexecutado o comando de integração acima no novo SHA do Kernel, com 3/3 cenários. O comando real recusou a credencial sintética inválida com 401 e o candidato mapeou o resultado para `AUTH_INVALID`. Ainda faltam rota pública, autorização, versões e capabilities de diagnóstico.
+
+## Consolidação de 12/12/2026 · #87
+
+Branch de trabalho `codex/e2-consolidacao` nos três projetos. A revisão de código testada nesta rodada foi a seguinte.
+
+| Projeto | SHA |
+| --- | --- |
+| PocketWiki | `57ae34fe633dae46a05edb4f6b06f9a1f7e0be35` |
+| PocketKernel | `bbe8b5543c640927b97cd8a7d025e1505bd17890` |
+| MiddlewareAuth | `6cdd7a0d4196200e5f9b4f96c8c75f0212ceaab3` |
+
+Em Darwin arm64, Node 26.13.1 e Go 1.26.0, a pré-validação conferiu os três checkouts e os pins de E2. O executor saiu com código 2 antes do primeiro par por falta dos handlers SERVICE-0003, 0006, 0007, 0013 e 0016. O agregador saiu com código 1 pela ausência de relatório. **Nenhum dos 12 pares recebeu aceite nesta rodada**. A aprovação anterior do E1 vale para os SHAs anteriores. O schema e a matriz permanecem congelados.
+
+| Entrada ou binário | SHA-256 |
+| --- | --- |
+| Fixtures E2 | `8f175564f5784ba15f17e1642e7268489f953ff8fe8144b364576f7f136f2bef` |
+| Schema | `5e281498327b182844a79391f36ef9bb2fdf6b463755d6a1a7182fe2fb149cbc` |
+| Matriz | `d0a1404c0dfae0bd330a21a0e95941dc76614aa6837dda01713a9635c368c95f` |
+| Worker de receipts | `d49d60130278b37cf39648f62df5360c571754954c861eaee7be00802ae07427` |
+| MiddlewareAuth | `8946776e8408784ca8cdee43d7c66bf3020674cfe53307d70f408b779fc3bb15` |
+| Rig Darwin cross-UID, apenas compilado | `b6a2f2b9ef354ebe983fbd3166fdea3c11c297bbbf5a64e0c4104f761b2bbc39` |
+
+### Verificações focadas
+
+Na Wiki passaram 46 testes e mais seis do agregador, zero skips no conjunto selecionado. O teste do verificador do Composer usa observações sintéticas fixas e altera cada campo para exigir recusa. A prova de memória passa um descritor herdado para outro processo e usa credenciais locais de dois projetos com os mesmos IDs de sessão. O teste de fonte viva usa receipt sintético. O teste de diagnóstico em JavaScript usa dependências injetadas.
+
+```sh
+node --test \
+  Tests/Harness/memory/recall-projects.test.mjs Tests/Harness/memory/recall-grant.test.mjs \
+  Tests/Harness/memory/trusted-session-reader.test.mjs Tests/Harness/composer/live-object.test.mjs \
+  Tests/Harness/composer/authorization-window.test.mjs Tests/Harness/composer/object-grant-policy.test.mjs \
+  Tests/Harness/composer/object-broker.test.mjs Tests/Harness/composer/read-disabled.test.mjs \
+  Tests/Harness/composer/expiry.test.mjs Tests/Harness/composer/commit-window.test.mjs \
+  Tests/Harness/composer/private-state.test.mjs Tests/NewHarnessE2E/dependency-pins.test.mjs \
+  Tests/NewHarnessE2E/retained-workdir.test.mjs Tests/NewHarnessE2E/composer-proof.test.mjs \
+  Tests/HarnessUI/composer/macos/private-upload-adversarial.test.mjs Tests/Harness/diagnostics/service.test.mjs
+node --test --test-name-pattern='^(E0 aggregator|aggregator rejects|active dependency pins)' Tests/NewHarnessE2E/gate-aggregator.test.mjs
+```
+
+Em checkouts limpos, os comandos Go focados passaram com detector de corridas. O MiddlewareAuth real confirmou o catálogo autenticado, a ausência de perfil e a revogação. O sucesso da inferência foi exercitado com processo de teste. A prova privada de diagnóstico cobriu health, credencial válida e credencial inválida. O teste de workspace usa SQLite em memória. Em permissões foi executada só a recusa a host ou handle inválido.
+
+```sh
+export GOTOOLCHAIN=go1.26.0 GOPROXY=off
+# No MiddlewareAuth, com MIDDLEWARE_PRIVATE_BINARY em caminho absoluto novo fora do checkout.
+go test -work -race ./cmd/middleware-codex-oauth -run '^TestPrivateClientToken' -count=1
+go build -work -buildvcs=true -o "$MIDDLEWARE_PRIVATE_BINARY" ./cmd/middleware-codex-oauth
+# No Kernel, com MIDDLEWARE_PRIVATE_BINARY exportado.
+go test -work -race -tags nhmanagedmiddleware ./harness/providers -run '^TestManagedMiddleware' -count=1 -timeout=90s
+go test -work -race -tags nhmiddlewareprivate ./harness/diagnostics -run '^TestMiddlewarePrivateIntegration$' -count=1
+go test -work -race ./internal/harnessdiagnostics -run '^TestExperimentalDiagnostics(RejectsMissingReadScopeBeforeProjection|KeepsUnsupportedIncrementalReadsClosed)$' -count=1
+go test -work -race ./harness/datastore -run '^Test(StagedOwner(AuthorityRejectsInvalidProvisioning|EntryPointFailsClosedBeforeIO)|InstallerSpec.*|StagedIPC.*|GrantRejectsUnimplementedOperations|IPC(RequiresPeerCredentialGrantAndRevocation|RejectsClientPath|RejectsReplayAndEnforcesReadDeadline|ConnectionRateAndWriteLimits)|DecodeRequestRejectsDuplicateAndInvalidFields|GrantConcurrentRevocation)$' -count=1
+go test -work -race ./harness/workspaces ./internal/harnesspermissions -run '^Test(RootRegistryCommandBindingChecksOwnedProjectAndGrant|DenyCandidateRejectsInvalidHostAndHandle)$' -count=1
+```
+
+### Executor e próximos passos
+
+Configure `POCKETKERNEL_NH00_ROOT` e `MIDDLEWAREAUTH_NHTEST_ROOT` com os checkouts limpos dos pins. Use um diretório de relatório novo a cada execução. O agregador recebe o arquivo JSON. O modo de retenção preserva o workspace externo. As suítes ainda podem remover locks e outros auxiliares internos das fixtures.
+
+```sh
+report_dir="$PWD/relatorio-e2-$(git rev-parse --short HEAD)"
+./script/test_new_harness_e2e.sh --stage E2 --surface all --report-dir "$report_dir" --retain-workdir
+./script/verify_new_harness_gate.sh --stage E2 --target-sha "$(git rev-parse HEAD)" --reports "$report_dir/e2-all.json"
+```
+
+A execução focada abaixo segue pendente de autorização para a limpeza automática das fixtures. O modo `host_local` e a seed `20261102` pertencem ao executor. Os IDs dos objetos e os tokens efêmeros continuam locais. O build offline do worker foi verificado separadamente com caches locais e produziu o mesmo hash. O worker usa o ledger SQLite do Kernel sob escopo fixado pelo pai. Ainda falta provar a entrada integrada de produção.
+
+```sh
+export GOTOOLCHAIN=go1.26.0 GOPROXY=off
+GOMODCACHE=$(go env GOMODCACHE)
+GOCACHE=$(go env GOCACHE)
+export GOMODCACHE GOCACHE
+./script/test_new_harness_e2e.sh --stage E2 --surface service --only-service SERVICE-0005 \
+  --report-dir "$PWD/relatorio-composer-$(git rev-parse --short HEAD)" --retain-workdir
+```
+
+1. #66–68 dependem do macOS descartável com UIDs distintos, do rig Linux staged e da validação de autoridade, revogação e recuperação do ledger. Preservar as cotas e a execução interna.
+2. #69–80 exigem o host integrado, receipt auditável de decisão, concorrência entre aprovação e negação, identidade física da raiz e política de bindings. A divergência de `base_branch` segue aberta. O Kernel aplica 120 bytes e o schema admite 4096.
+3. #63 e #81–85 exigem concessão de memória pelo host, recuperação, CAS, paginação, eventos ambientais e exportação com aprovação e redação.
+4. #86 precisa dos seis serviços com verificação independente e dos seis pares herdados no mesmo trio de SHAs. A prova focada de 0005 não libera o gate. A fila de #41 a #44 continua condicionada às aprovações cumulativas.
