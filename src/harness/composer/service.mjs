@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { chmodSync, constants as fsConstants, mkdirSync, openSync, readFileSync, realpathSync, renameSync, writeFileSync, closeSync, fstatSync, statSync, fsyncSync, unlinkSync } from 'node:fs';
+import { lstatSync, constants as fsConstants, mkdirSync, openSync, readFileSync, renameSync, writeFileSync, closeSync, fstatSync, fsyncSync } from 'node:fs';
 import path from 'node:path';
 
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -138,7 +138,14 @@ export class ComposerService {
     this.secureReaderPath = secureReaderPath;
     this.sourceLocations = new Map();
     mkdirSync(this.dataDir, { recursive: true, mode: 0o700 });
-    chmodSync(this.dataDir, 0o700);
+    // The host owns the parent tree. Never change permissions on a
+    // preexisting directory or follow a link at the store boundary.
+    const directory = lstatSync(this.dataDir, { bigint: true });
+    if (!directory.isDirectory() || (directory.mode & 0o077n) !== 0n ||
+        typeof process.geteuid !== 'function' || directory.uid !== BigInt(process.geteuid())) {
+      fail('ERR_UNAVAILABLE', 'Diretório privado do Composer inválido.');
+    }
+    this.directoryIdentity = { dev: directory.dev, ino: directory.ino };
     this.state = this.#loadState();
     this.state.sources ??= [];
     this.state.commands ??= [];
@@ -152,13 +159,31 @@ export class ComposerService {
     this.confirmedState = structuredClone(this.state);
   }
 
+  _assertDirectory() {
+    let current;
+    try { current = lstatSync(this.dataDir, { bigint: true }); } catch {}
+    if (!current?.isDirectory() || current.dev !== this.directoryIdentity.dev || current.ino !== this.directoryIdentity.ino ||
+        (current.mode & 0o077n) !== 0n || current.uid !== BigInt(process.geteuid())) {
+      fail('ERR_UNAVAILABLE', 'Diretório privado do Composer alterado.');
+    }
+  }
+
   #loadState() {
-    try { return cleanState(JSON.parse(readFileSync(this.statePath, 'utf8'))); }
+    this._assertDirectory();
+    let fd;
+    try {
+      fd = openSync(this.statePath, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
+      const stateFile = fstatSync(fd);
+      if (!stateFile.isFile() || stateFile.nlink !== 1 || (stateFile.mode & 0o077) !== 0 || stateFile.uid !== process.geteuid()) {
+        fail('ERR_UNAVAILABLE', 'Arquivo de estado privado inválido.');
+      }
+      return cleanState(JSON.parse(readFileSync(fd, 'utf8')));
+    }
     catch (error) {
       if (error.code === 'ENOENT') return { version: 1, drafts: [], staging: [], prepared: [], snapshots: [], events: [], counters: [] };
       if (error instanceof ComposerError) throw error;
       fail('ERR_UNAVAILABLE', 'Não foi possível ler o stash local do composer.');
-    }
+    } finally { if (fd !== undefined) closeSync(fd); }
   }
 
   _persist() {
@@ -166,6 +191,7 @@ export class ComposerService {
     const temporary = `${this.statePath}.${this.id()}.tmp`;
     let fd;
     try {
+      this._assertDirectory();
       fd = openSync(temporary, 'wx', 0o600);
       writeFileSync(fd, JSON.stringify(this.state), 'utf8');
       fsyncSync(fd);
@@ -178,7 +204,7 @@ export class ComposerService {
     } catch {
       this.state = structuredClone(this.confirmedState);
       if (fd !== undefined) closeSync(fd);
-      try { unlinkSync(temporary); } catch {}
+      // A failed exclusive create may refer to a file owned by another writer.
       fail('ERR_UNAVAILABLE', 'Não foi possível persistir o stash local do composer.');
     }
   }

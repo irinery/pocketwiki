@@ -28,9 +28,10 @@ function recoverDeadOwner(lock) {
 }
 function acquire(lock) {
   const candidate = `${lock}.${process.pid}.${randomUUID()}`;
-  let fd;
+  let fd, created = false;
   try {
     fd = openSync(candidate, 'wx', 0o600);
+    created = true;
     writeFileSync(fd, JSON.stringify({ pid: process.pid, host: hostname() }));
     fsyncSync(fd);
     closeSync(fd); fd = undefined;
@@ -44,7 +45,7 @@ function acquire(lock) {
     fail('ERR_UNAVAILABLE', 'Não foi possível obter lock do store.');
   } finally {
     if (fd !== undefined) closeSync(fd);
-    try { unlinkSync(candidate); } catch {}
+    if (created) { try { unlinkSync(candidate); } catch {} }
   }
 }
 
@@ -55,6 +56,7 @@ export class ComposerService extends ComposerCommandService {
     // A host callback runs in the same async context as prepare. It must never
     // inherit the writer's transaction or see its uncommitted state.
     if (this.#active) fail('ERR_UNAVAILABLE', 'Store ocupado.');
+    this._assertDirectory();
     const lock = path.join(this.dataDir, '.composer-lock');
     acquire(lock);
     this.#active = true;

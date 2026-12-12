@@ -224,7 +224,8 @@ export class ComposerGateway {
     if (ownerKey(current) !== ownerKey(identity)) fail('ERR_FORBIDDEN', 'Identidade alterada.');
     this.#policy.assertObject(current, grant);
     const content_base64 = captured.bytes.toString('base64');
-    const staged = await this.#service.stage(identity, { thread_id, filename: captured.filename, mime: captured.mime, content_base64 });
+    deadline.guardCommit(() => this.#policy.assertObject(identity, grant));
+    const staged = await this.#service.stage(identity, { thread_id, filename: captured.filename, mime: captured.mime, content_base64 }, undefined, deadline);
     const publication = this.#authenticate(bearer, thread_id);
     if (ownerKey(publication) !== ownerKey(identity)) fail('ERR_FORBIDDEN', 'Identidade alterada.');
     this.#policy.assertObject(publication, grant);
@@ -261,7 +262,11 @@ export class ComposerGateway {
     this.#pendingUpload = null;
     clearTimeout(this.#pendingTimer);
     this.#pendingTimer = null;
-    const result = await this.#service.stage(identity, pending.stageInput);
+    const deadline = composerDeadline(() => this.#recheck(bearer, thread_id, identity));
+    deadline.guardCommit(() => {
+      if (pending.expires <= Date.now()) fail('ERR_CONTEXT_STALE', 'Prévia expirada.');
+    });
+    const result = await this.#service.stage(identity, pending.stageInput, undefined, deadline);
     this.#recheck(bearer, thread_id, identity);
     return result;
   }
