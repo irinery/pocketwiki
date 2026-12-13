@@ -81,14 +81,31 @@ struct PocketMemoryHarnessValidation {
             let current = try await service.noteGet(auth, namespace: scope)
             guard current.content == "node", current.revision == 1 else { fatalError("cross-runtime committed note failed") }
             _ = try await service.notePut(auth, namespace: scope, content: "swift", expectedRevision: current.revision)
+            let session = "40000000-0000-4000-8000-000000000001"
+            let original = PocketMemoryIncomingEvent(event: "user-prompt-submit", sessionID: session, ingestKey: "interop",
+                prompt: "postgres beta", message: nil, providerID: nil, modelID: nil)
+            let retried = try await service.captureScoped(auth, namespace: scope, events: [original])
+            precondition(retried.acceptedKeys == ["interop"])
+            let reused = PocketMemoryIncomingEvent(event: "user-prompt-submit", sessionID: session, ingestKey: "interop",
+                prompt: "changed fixture content", message: nil, providerID: nil, modelID: nil)
+            do {
+                _ = try await service.captureScoped(auth, namespace: scope, events: [reused])
+                fatalError("Swift accepted a changed payload for a key committed by JS")
+            } catch PocketMemoryStoreError.revisionConflict(0) {}
             let recall = try await service.recallScoped(auth, namespace: scope, question: "postgres beta")
             let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
             guard let result = String(data: try encoder.encode(recall), encoding: .utf8) else { fatalError("encoding failed") }
             print(result)
             return
         }
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("pocketwiki-memory-harness-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let fixtureParent: URL
+        if let temporary = ProcessInfo.processInfo.environment["TMPDIR"], temporary.hasPrefix("/") {
+            fixtureParent = URL(fileURLWithPath: temporary, isDirectory: true)
+        } else {
+            fixtureParent = FileManager.default.temporaryDirectory
+        }
+        let root = fixtureParent.appendingPathComponent("pocketwiki-memory-harness-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: root) }
 
         // Each legacy entrypoint must initialize an entirely new nested root.
@@ -98,9 +115,14 @@ struct PocketMemoryHarnessValidation {
             switch operation {
             case "read": _ = try await legacyStore.readNote()
             case "write": try await legacyStore.writeNote("first use")
-            case "capture": _ = try await legacyStore.capture([PocketMemoryIncomingEvent(
-                event: "user-prompt-submit", sessionID: UUID().uuidString.lowercased(), ingestKey: "first",
-                prompt: "first use", message: nil, providerID: nil, modelID: nil)])
+            case "capture":
+                let session = UUID().uuidString.lowercased()
+                let first = PocketMemoryIncomingEvent(event: "user-prompt-submit", sessionID: session, ingestKey: "first",
+                    prompt: "first use", message: nil, providerID: nil, modelID: nil)
+                let changed = PocketMemoryIncomingEvent(event: "user-prompt-submit", sessionID: session, ingestKey: "first",
+                    prompt: "legacy retry", message: nil, providerID: nil, modelID: nil)
+                let accepted = try await legacyStore.capture([first, changed])
+                precondition(accepted == ["first", "first"])
             default: _ = try await legacyStore.recall("first use")
             }
             precondition(FileManager.default.fileExists(atPath: nested.appendingPathComponent(".harness-writer.sqlite3").path))
@@ -150,6 +172,42 @@ struct PocketMemoryHarnessValidation {
         precondition(replay == accepted)
         let captureRoot = root.appendingPathComponent("v2/\(environment)/projects/\(projectA)")
         let ledgerURL = captureRoot.appendingPathComponent(".memory-receipts.json")
+        let captures = captureRoot.appendingPathComponent("captures")
+        let intentURL = captureRoot.appendingPathComponent(".capture-intent.json")
+        let originalSessionURL = captures.appendingPathComponent("session-\(session).json")
+        let oldLedgerBytes = try Data(contentsOf: ledgerURL)
+        let oldSessionBytes = try Data(contentsOf: originalSessionURL)
+        let unicodeSession = UUID().uuidString.lowercased()
+        let composed = PocketMemoryIncomingEvent(event: "user-prompt-submit", sessionID: unicodeSession,
+            ingestKey: "unicode", prompt: "é", message: nil, providerID: nil, modelID: nil)
+        let decomposed = PocketMemoryIncomingEvent(event: "user-prompt-submit", sessionID: unicodeSession,
+            ingestKey: "unicode", prompt: "e\u{0301}", message: nil, providerID: nil, modelID: nil)
+        do {
+            _ = try await service.captureScoped(authA, namespace: namespaceA, events: [composed, decomposed])
+            fatalError("Same batch accepted two byte-distinct Unicode payloads for one key")
+        } catch PocketMemoryStoreError.revisionConflict(0) {}
+        let changed = PocketMemoryIncomingEvent(event: event.event, sessionID: session, ingestKey: event.ingestKey,
+            prompt: event.prompt, message: nil, providerID: "different-provider", modelID: nil)
+        do {
+            _ = try await restarted.captureScoped(authA, namespace: namespaceA, events: [composed, changed])
+            fatalError("A reopened store accepted changed metadata or partially persisted a conflicting batch")
+        } catch PocketMemoryStoreError.revisionConflict(0) {}
+        let unicodeURL = captures.appendingPathComponent("session-\(unicodeSession).json")
+        precondition(!FileManager.default.fileExists(atPath: unicodeURL.path))
+        precondition(!FileManager.default.fileExists(atPath: intentURL.path))
+        let afterConflictLedger = try Data(contentsOf: ledgerURL)
+        let afterConflictSession = try Data(contentsOf: originalSessionURL)
+        precondition(afterConflictLedger == oldLedgerBytes && afterConflictSession == oldSessionBytes)
+        let identical = try await restarted.captureScoped(authA, namespace: namespaceA, events: [composed, composed])
+        precondition(identical.acceptedKeys == ["unicode", "unicode"])
+        let unicodeBytes = try Data(contentsOf: unicodeURL)
+        let unicodeRecord = try JSONSerialization.jsonObject(with: unicodeBytes) as! [String: Any]
+        let unicodeEvents = unicodeRecord["events"] as! [[String: Any]]
+        let unicodeMessages = unicodeRecord["messages"] as! [[String: Any]]
+        precondition(unicodeEvents.count == 1 && unicodeMessages.count == 1 && (unicodeEvents[0]["sequence"] as! Int) > 0)
+        let identicalRetry = try await service.captureScoped(authA, namespace: namespaceA, events: [composed])
+        let stableUnicodeBytes = try Data(contentsOf: unicodeURL)
+        precondition(identicalRetry.acceptedKeys == ["unicode"] && stableUnicodeBytes == unicodeBytes)
         var ledger = try JSONSerialization.jsonObject(with: Data(contentsOf: ledgerURL)) as! [String: Any]
         var keys = ledger["accepted_keys"] as! [String: Int]
         let pendingID = "40000000-0000-4000-8000-000000000005"

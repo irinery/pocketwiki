@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile, symlink } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, stat, writeFile, symlink } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { MemoryHarnessService } from '../../../src/harness/memory/service.mjs';
+import { PocketMemoryStore } from '../../../src/memory/store.mjs';
 import { fixtureRecallGrant } from './recall-grant-fixture.mjs';
 
 const environmentA = '10000000-0000-4000-8000-000000000001';
@@ -80,6 +81,113 @@ test('01-02 reenvio após perda de ack e restart preserva uma mensagem e accepte
   });
   assert.equal(recalled.hits.length, 1);
   assert.equal((recalled.context.match(/\[user\]/g) || []).length, 1);
+});
+
+test('captura scoped recusa colisão no último item antes de gravar qualquer sessão ou receipt', async (t) => {
+  const { root, memory } = await fixture(t);
+  const sibling = '40000000-0000-4000-8000-000000000002';
+  const capture = (...events) => memory.captureScoped(auth(), { namespace:namespace(), events });
+  await assert.rejects(capture(event({ sessionId:sibling }), event(), event({ prompt:'conteúdo divergente no mesmo lote' })),
+    { code:'ERR_CONFLICT' });
+
+  const folder = path.join(root, 'v2', environmentA, 'projects', projectA);
+  const ledgerPath = path.join(folder, '.memory-receipts.json');
+  assert.deepEqual(await readdir(path.join(folder, 'captures')), []);
+  await assert.rejects(readFile(ledgerPath), { code:'ENOENT' });
+  await assert.rejects(readFile(path.join(folder, '.capture-intent.json')), { code:'ENOENT' });
+
+  const accepted = await capture(event({ sessionId:sibling }), event(), event());
+  assert.deepEqual(accepted, { accepted_keys:['prompt-1', 'prompt-1', 'prompt-1'] });
+  assert.deepEqual(JSON.parse(await readFile(ledgerPath, 'utf8')), {
+    sequence:2, accepted_keys:{ [`${sibling}:prompt-1`]:1, [`${sessionA}:prompt-1`]:2 }
+  });
+  const record = JSON.parse(await readFile(path.join(folder, 'captures', `session-${sessionA}.json`), 'utf8'));
+  assert.equal(record.events.length, 1);
+  assert.equal(record.messages.length, 1);
+});
+
+test('captura scoped reaberta mantém o retry normalizado e recusa um lote divergente inteiro', async (t) => {
+  const { root, memory } = await fixture(t);
+  const { provider_id, model_id, ...original } = event();
+  const accepted = await memory.captureScoped(auth(), { namespace:namespace(), events:[original] });
+  const restarted = new MemoryHarnessService({ root, policy:fixturePolicy, association:fixturePolicy });
+  const capture = (...events) => restarted.captureScoped(auth(), { namespace:namespace(), events });
+  const folder = path.join(root, 'v2', environmentA, 'projects', projectA);
+  const ledgerPath = path.join(folder, '.memory-receipts.json');
+  const sessionFile = `session-${sessionA}.json`;
+  const sessionPath = path.join(folder, 'captures', sessionFile);
+  const saved = await readFile(sessionPath, 'utf8');
+  const ledger = await readFile(ledgerPath, 'utf8');
+  const files = () => Promise.all([sessionPath, ledgerPath].map(async file => {
+    const { ino, mtimeNs } = await stat(file, { bigint:true });
+    return [ino, mtimeNs];
+  }));
+  const before = await files();
+  assert.deepEqual(await capture({ prompt:original.prompt, ...original }), accepted);
+  assert.deepEqual(await files(), before);
+
+  const sibling = '40000000-0000-4000-8000-000000000002';
+  for (const changed of [
+    { ...original, prompt:'outro conteúdo' },
+    { ...original, provider_id },
+    { ...original, model_id }
+  ]) {
+    await assert.rejects(capture(event({ sessionId:sibling }), event({ key:'prompt-2' }), changed), { code:'ERR_CONFLICT' });
+    assert.equal(await readFile(sessionPath, 'utf8'), saved);
+    assert.equal(await readFile(ledgerPath, 'utf8'), ledger);
+    assert.deepEqual(await readdir(path.join(folder, 'captures')), [sessionFile]);
+    await assert.rejects(readFile(path.join(folder, '.capture-intent.json')), { code:'ENOENT' });
+  }
+  assert.deepEqual(await capture(event({ key:'prompt-2' })), { accepted_keys:['prompt-2'] });
+  const updated = JSON.parse(await readFile(ledgerPath, 'utf8'));
+  assert.equal(updated.sequence, 2);
+  assert.equal(updated.accepted_keys[`${sessionA}:prompt-2`], 2);
+});
+
+test('captura scoped preserva 120 escalares e detecta conflito no último caractere', async (t) => {
+  const { root, memory } = await fixture(t);
+  const prefix = '😀'.repeat(119);
+  const original = { ...event(), provider_id:`${prefix}🧪`, model_id:`${prefix}🧬` };
+  const capture = item => memory.captureScoped(auth(), { namespace:namespace(), events:[item] });
+  assert.deepEqual(await capture(original), { accepted_keys:['prompt-1'] });
+  assert.deepEqual(await capture(original), { accepted_keys:['prompt-1'] });
+  const sessionPath = path.join(root, 'v2', environmentA, 'projects', projectA, 'captures', `session-${sessionA}.json`);
+  const saved = await readFile(sessionPath, 'utf8');
+  const { events:[persisted] } = JSON.parse(saved);
+  assert.equal(persisted.provider_id, original.provider_id);
+  assert.equal(persisted.model_id, original.model_id);
+
+  await assert.rejects(capture({ ...original, provider_id:`${prefix}🧬` }), { code:'ERR_CONFLICT' });
+  await assert.rejects(capture({ ...original, model_id:`${prefix}🧪` }), { code:'ERR_CONFLICT' });
+  await assert.rejects(capture({ ...original, provider_id:`${original.provider_id}x` }), { code:'ERR_INVALID' });
+  await assert.rejects(capture({ ...original, model_id:`${prefix}\uD800` }), { code:'ERR_INVALID' });
+  assert.equal(await readFile(sessionPath, 'utf8'), saved);
+
+  const malformed = JSON.parse(saved);
+  malformed.events[0].provider_id = `${original.provider_id}\uD800`;
+  const onDisk = JSON.stringify(malformed);
+  await writeFile(sessionPath, onDisk);
+  await assert.rejects(capture(original), { code:'ERR_CONFLICT' });
+  assert.equal(await readFile(sessionPath, 'utf8'), onDisk);
+});
+
+test('captura v1 mantém o primeiro conteúdo e o mapping aceita o retry v2 sem duplicar', async (t) => {
+  const { root, memory } = await fixture(t);
+  const legacy = new PocketMemoryStore(root);
+  assert.deepEqual(await legacy.capture([event()]), ['prompt-1']);
+  assert.deepEqual(await legacy.capture([event({ prompt:'retry divergente aceito no v1' })]), ['prompt-1']);
+  const legacyPath = path.join(legacy.captureRoot, `session-${sessionA}.json`);
+  const original = await readFile(legacyPath, 'utf8');
+  assert.deepEqual(JSON.parse(original).messages.map(message => message.content), [event().prompt]);
+
+  await memory.mapLegacy(auth(), { namespace:namespace(), legacy_session_id:sessionA });
+  assert.deepEqual(await memory.captureScoped(auth(), { namespace:namespace(), events:[event()] }), { accepted_keys:['prompt-1'] });
+  const recordPath = path.join(root, 'v2', environmentA, 'projects', projectA, 'captures', `session-${sessionA}.json`);
+  const mapped = JSON.parse(await readFile(recordPath, 'utf8'));
+  assert.equal(mapped.events.length, 1);
+  assert.equal(mapped.events[0].sequence, 1);
+  assert.equal(mapped.messages.length, 1);
+  assert.equal(await readFile(legacyPath, 'utf8'), original);
 });
 
 test('01-03 legado fica sem indexação até mapping; notas usam CAS e preservam o arquivo original', async (t) => {

@@ -206,10 +206,15 @@ function recallPrefix(value, limit, scalars) {
 
 export function validateMemoryEvents(events, { unicodeScalars = false } = {}) {
   if (!Array.isArray(events) || events.length < 1 || events.length > 32) throw new Error('invalid_event_batch');
+  const invalidMetadata = value => value != null &&
+    (typeof value !== 'string' || value.length > 240 || !value.isWellFormed() || [...value].length > 120);
+  const metadata = value => typeof value === 'string' ? (unicodeScalars ? value : value.slice(0, 120)) : null;
   return events.map(item => {
     if (!EVENTS.has(item?.event) || !UUID.test(item.session_id || '') || !KEY.test(item.ingest_key || '') ||
         (item.prompt != null && (typeof item.prompt !== 'string' || item.prompt.length > 16_000 || (unicodeScalars ? [...item.prompt].length : item.prompt.length) > 8000)) ||
         (item.message != null && (typeof item.message !== 'string' || item.message.length > 16_000 || (unicodeScalars ? [...item.message].length : item.message.length) > 8000)) ||
+        (unicodeScalars && (invalidMetadata(item.provider_id) || invalidMetadata(item.model_id) ||
+          item.prompt?.isWellFormed() === false || item.message?.isWellFormed() === false)) ||
         (item.event === 'user-prompt-submit' && !item.prompt?.trim()) ||
         (item.event === 'assistant-response' && !item.message?.trim())) throw new Error('invalid_event');
     return {
@@ -218,10 +223,36 @@ export function validateMemoryEvents(events, { unicodeScalars = false } = {}) {
       ingest_key:item.ingest_key,
       ...(item.prompt != null ? { prompt:item.prompt } : {}),
       ...(item.message != null ? { message:item.message } : {}),
-      provider_id:typeof item.provider_id === 'string' ? item.provider_id.slice(0, 120) : null,
-      model_id:typeof item.model_id === 'string' ? item.model_id.slice(0, 120) : null
+      provider_id:metadata(item.provider_id),
+      model_id:metadata(item.model_id)
     };
   });
+}
+
+function scopedEventPayload({ event, prompt, message, provider_id, model_id }) {
+  return {
+    event,
+    prompt:prompt ?? undefined,
+    message:message ?? undefined,
+    provider_id:provider_id ?? null,
+    model_id:model_id ?? null
+  };
+}
+
+function scopedEventIndex(record) {
+  const positions = new Map();
+  const conflicts = new Set();
+  for (const [position, item] of record.events.entries()) {
+    const key = item?.ingest_key;
+    if (typeof key !== 'string') continue;
+    const prior = positions.get(key);
+    if (prior === undefined) positions.set(key, position);
+    else if (!isDeepStrictEqual(scopedEventPayload(record.events[prior]), scopedEventPayload(item))) conflicts.add(key);
+    if (item.session_id != null && (typeof item.session_id !== 'string' || item.session_id.toLowerCase() !== record.id)) {
+      conflicts.add(key);
+    }
+  }
+  return { positions, conflicts };
 }
 
 export async function rankMemoryRecall(question, candidates, { maxCharacters, limit, unicodeScalars, note = '', check }) {
@@ -447,7 +478,7 @@ export class PocketMemoryStore {
       for (const [key, assigned] of byKey) ledger.accepted_keys[key] = assigned;
       ledger.sequence = sequence;
       const intent = { events:prepared, ledger };
-      await this.#commitCaptureIntent(intent);
+      await this.#commitCaptureIntent(intent, byKey.size > 0);
       return prepared.map((item) => item.ingest_key);
     });
   }
@@ -473,7 +504,7 @@ export class PocketMemoryStore {
   }
 
   // Only the current write can commit its in-memory intent. Disk metadata is not authority.
-  async #commitCaptureIntent(intent) {
+  async #commitCaptureIntent(intent, ledgerChanged) {
     const file = path.join(this.root, '.capture-intent.json');
     if (!Array.isArray(intent.events) || !intent.ledger ||
         !Number.isSafeInteger(intent.ledger.sequence) || intent.ledger.sequence < 0 ||
@@ -486,9 +517,15 @@ export class PocketMemoryStore {
         sequence > intent.ledger.sequence || intent.ledger.accepted_keys[`${valid[index].session_id}:${valid[index].ingest_key}`] !== sequence)) {
       throw memoryError('ERR_MEMORY_UNAVAILABLE', 'Memory capture intent is invalid');
     }
+    let staged = false;
     await this.#capture(valid.map((event, index) => ({ ...event, sequence:events[index].sequence })),
-      () => this.#writeAtomic(file, JSON.stringify(intent)));
-    await this.#writeAtomic(path.join(this.root, '.memory-receipts.json'), JSON.stringify(intent.ledger));
+      async sessionsChanged => {
+        if (!sessionsChanged && !ledgerChanged) return;
+        await this.#writeAtomic(file, JSON.stringify(intent));
+        staged = true;
+      });
+    if (!staged) return;
+    if (ledgerChanged) await this.#writeAtomic(path.join(this.root, '.memory-receipts.json'), JSON.stringify(intent.ledger));
     await unlink(file);
   }
 
@@ -628,6 +665,8 @@ export class PocketMemoryStore {
 
   async #capture(events, writeIntent) {
     const records = new Map();
+    const scopedIndexes = writeIntent ? new Map() : null;
+    const changed = new Set();
     const acceptedKeys = [];
     const now = new Date().toISOString();
     for (const item of events) {
@@ -644,17 +683,27 @@ export class PocketMemoryStore {
           throw new Error('invalid_session_record');
         }
         records.set(item.session_id, record);
+        if (scopedIndexes) scopedIndexes.set(item.session_id, scopedEventIndex(record));
       }
-      const existingIndex = record.events.findIndex(event => event.ingest_key === item.ingest_key);
+      const index = scopedIndexes?.get(item.session_id);
+      const existingIndex = index ? (index.positions.get(item.ingest_key) ?? -1)
+        : record.events.findIndex(event => event.ingest_key === item.ingest_key);
       if (existingIndex >= 0) {
-        if (item.sequence && !record.events[existingIndex].sequence) {
-          record.events[existingIndex] = { ...record.events[existingIndex], sequence:item.sequence };
+        const existing = record.events[existingIndex];
+        if (index && (index.conflicts.has(item.ingest_key) || !isDeepStrictEqual(scopedEventPayload(existing), scopedEventPayload(item)))) {
+          throw memoryError('ERR_CONFLICT', 'Memory ingest key already has different content');
+        }
+        if (item.sequence && !existing.sequence) {
+          changed.add(item.session_id);
+          record.events[existingIndex] = { ...existing, sequence:item.sequence };
           record.updated_at = now;
         }
         acceptedKeys.push(item.ingest_key);
         continue;
       }
       if (record.events.length >= 5000) throw new Error('memory_session_full');
+      changed.add(item.session_id);
+      index?.positions.set(item.ingest_key, record.events.length);
       record.events.push({ ...item, created_at:now });
       const content = item.event === 'user-prompt-submit' ? item.prompt
         : item.event === 'assistant-response' ? item.message : null;
@@ -667,10 +716,11 @@ export class PocketMemoryStore {
     }
     // Validate the full batch before persisting an intent. Replace each parsed
     // record with its exact on-disk representation as we go.
-    for (const [id, record] of records) records.set(id, encodeSession(record));
-    await writeIntent?.();
-    for (const [id, encoded] of records) {
-      await this.#writeAtomic(path.join(this.captureRoot, `session-${id}.json`), encoded);
+    const writes = scopedIndexes ? changed : new Set(records.keys());
+    for (const id of writes) records.set(id, encodeSession(records.get(id)));
+    await writeIntent?.(writes.size > 0);
+    for (const id of writes) {
+      await this.#writeAtomic(path.join(this.captureRoot, `session-${id}.json`), records.get(id));
     }
     return acceptedKeys;
   }

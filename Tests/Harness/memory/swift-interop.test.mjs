@@ -29,11 +29,18 @@ test('JS e Swift leem a mesma nota, CAS e journal de eventos', { skip:!executabl
     session_id:'40000000-0000-4000-8000-000000000001', ingest_key:'interop', prompt:'postgres beta' }] });
   const expected = await service.recallScoped(auth, { environment_id:environment, project_id:project,
     thread_id:thread, question:'postgres beta', include_personal_note:false });
+  const folder = path.join(root, 'v2', environment, 'projects', project);
+  const persisted = async () => Promise.all(['.memory-receipts.json',
+    'captures/session-40000000-0000-4000-8000-000000000001.json'].map(async file =>
+      readFile(path.join(folder, file), 'utf8')));
+  const original = await persisted();
   const child = spawn(executable, ['--interop', root], { stdio:['ignore', 'pipe', 'inherit'] });
   let output = '';
   child.stdout.setEncoding('utf8'); child.stdout.on('data', (data) => { output += data; });
   const code = await new Promise((resolve, reject) => { child.once('exit', resolve); child.once('error', reject); });
   assert.equal(code, 0); assert.deepEqual(JSON.parse(output), expected);
+  assert.deepEqual(await persisted(), original);
+  await assert.rejects(readFile(path.join(folder, '.capture-intent.json')), { code:'ENOENT' });
   assert.deepEqual(await service.noteGet(auth, { namespace }), { content:'swift', revision:2 });
   const events = await service.eventsSince(auth, { namespace, after_seq:0 });
   assert.deepEqual(events.map((event) => event.value.content), ['node', 'swift']);

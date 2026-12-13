@@ -366,11 +366,6 @@ actor PocketMemoryStore {
             try recoverCaptureIntent()
             try recoverImportIntent()
             guard (1...32).contains(events.count) else { throw PocketMemoryStoreError.invalidInput }
-            let ledgerURL = directory.appendingPathComponent(".memory-receipts.json")
-            var ledger = try readObject(ledgerURL) ?? ["sequence": 0, "accepted_keys": [String: Int]()]
-            var sequence = ledger["sequence"] as? Int ?? 0
-            var keys = ledger["accepted_keys"] as? [String: Int] ?? [:]
-            var prepared: [[String: Any]] = []
             for event in events {
                 guard let id = UUID(uuidString: event.sessionID)?.uuidString.lowercased(), id == event.sessionID,
                       Self.eventNames.contains(event.event),
@@ -383,20 +378,8 @@ actor PocketMemoryStore {
                 }
                 if event.event == "user-prompt-submit" && (event.prompt ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { throw PocketMemoryStoreError.invalidInput }
                 if event.event == "assistant-response" && (event.message ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { throw PocketMemoryStoreError.invalidInput }
-                let key = "\(id):\(event.ingestKey)"
-                if keys[key] == nil { sequence += 1; keys[key] = sequence }
-                var item: [String: Any] = ["event": event.event, "session_id": id, "ingest_key": event.ingestKey,
-                    "sequence": keys[key]!, "provider_id": event.providerID as Any? ?? NSNull(), "model_id": event.modelID as Any? ?? NSNull()]
-                if let prompt = event.prompt { item["prompt"] = prompt }
-                if let message = event.message { item["message"] = message }
-                prepared.append(item)
             }
-            ledger["sequence"] = sequence; ledger["accepted_keys"] = keys
-            let intent: [String: Any] = ["events": prepared, "ledger": ledger]
-            try write(JSONSerialization.data(withJSONObject: intent, options: [.sortedKeys]),
-                      to: directory.appendingPathComponent(".capture-intent.json"))
-            try commitCaptureIntent(intent)
-            return events.map(\.ingestKey)
+            return try captureUnlocked(events, scoped: true)
         }
     }
 
@@ -437,26 +420,6 @@ actor PocketMemoryStore {
 
     private func recoverCaptureIntent() throws {
         try requireNoPendingIntent(".capture-intent.json")
-    }
-
-    // Only the current write can commit its in-memory intent. Disk metadata is not authority.
-    private func commitCaptureIntent(_ intent: [String: Any]) throws {
-        let intentURL = directory.appendingPathComponent(".capture-intent.json")
-        guard let items = intent["events"] as? [[String: Any]], (1...32).contains(items.count),
-              let ledger = intent["ledger"] as? [String: Any], let sequence = ledger["sequence"] as? Int, sequence >= 0,
-              let keys = ledger["accepted_keys"] as? [String: Int] else { throw PocketMemoryStoreError.invalidRecord }
-        var events: [PocketMemoryIncomingEvent] = []
-        for item in items {
-            guard let id = item["session_id"] as? String, let key = item["ingest_key"] as? String,
-                  let itemSequence = item["sequence"] as? Int, itemSequence > 0, itemSequence <= sequence,
-                  keys["\(id):\(key)"] == itemSequence else { throw PocketMemoryStoreError.invalidRecord }
-            let data = try JSONSerialization.data(withJSONObject: item, options: [.sortedKeys])
-            events.append(try JSONDecoder().decode(PocketMemoryIncomingEvent.self, from: data))
-        }
-        _ = try captureUnlocked(events)
-        try write(JSONSerialization.data(withJSONObject: ledger, options: [.sortedKeys]),
-                  to: directory.appendingPathComponent(".memory-receipts.json"))
-        try fileManager.removeItem(at: intentURL)
     }
 
     private func withHarnessLock<T>(_ body: () throws -> T) throws -> T {
@@ -862,7 +825,24 @@ actor PocketMemoryStore {
         try write(Data(content.utf8), to: directory.appendingPathComponent("MEMORY.md"))
     }
 
-    private func captureUnlocked(_ events: [PocketMemoryIncomingEvent]) throws -> [String] {
+    private static func sameScopedCaptureContent(_ existing: [String: Any], _ incoming: [String: Any], sessionID: String) -> Bool {
+        if let savedID = existing["session_id"], !(savedID is NSNull), (savedID as? String)?.lowercased() != sessionID {
+            return false
+        }
+        // Compare the stored strings literally, as JS does. Swift String ==
+        // considers canonically equivalent Unicode spellings equal.
+        for key in ["event", "prompt", "message", "provider_id", "model_id"] {
+            let expected = incoming[key] as? String
+            guard let field = existing[key], !(field is NSNull) else {
+                if expected != nil { return false }
+                continue
+            }
+            guard let text = field as? String, let expected, text.utf8.elementsEqual(expected.utf8) else { return false }
+        }
+        return true
+    }
+
+    private func captureUnlocked(_ events: [PocketMemoryIncomingEvent], scoped: Bool = false) throws -> [String] {
         guard (1...32).contains(events.count) else { throw PocketMemoryStoreError.invalidInput }
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try ensureRealDirectory(directory)
@@ -881,6 +861,9 @@ actor PocketMemoryStore {
         let now = ISO8601DateFormatter().string(from: Date())
         var records: [String: [String: Any]] = [:]
         var accepted: [String] = []
+        var prepared: [[String: Any]] = []
+        var changedSessions = Set<String>()
+        var receiptChanged = false
         let receiptURL = directory.appendingPathComponent(".memory-receipts.json")
         var receipt = try readObject(receiptURL) ?? ["sequence": 0, "accepted_keys": [String: Int]()]
         var sequence = receipt["sequence"] as? Int ?? 0
@@ -892,9 +875,11 @@ actor PocketMemoryStore {
             if let saved = acceptedKeys[receiptKey] {
                 assignedSequence = saved
             } else {
+                if scoped && sequence == Int.max { throw PocketMemoryStoreError.invalidRecord }
                 sequence += 1
                 assignedSequence = sequence
                 acceptedKeys[receiptKey] = assignedSequence
+                receiptChanged = true
             }
             let url = captureDirectory.appendingPathComponent("session-\(id).json")
             var record = try records[id] ?? readObject(url) ?? [
@@ -904,25 +889,36 @@ actor PocketMemoryStore {
             guard record["id"] as? String == id,
                   var savedEvents = record["events"] as? [[String: Any]],
                   var messages = record["messages"] as? [[String: Any]] else { throw PocketMemoryStoreError.invalidRecord }
-            if let existingIndex = savedEvents.firstIndex(where: { $0["ingest_key"] as? String == item.ingestKey }) {
-                if savedEvents[existingIndex]["sequence"] == nil {
-                    savedEvents[existingIndex]["sequence"] = assignedSequence
-                    record["events"] = savedEvents
-                    record["updated_at"] = now
-                }
-                accepted.append(item.ingestKey)
-                records[id] = record
-                continue
-            }
-            guard savedEvents.count < 5_000 else { throw PocketMemoryStoreError.invalidRecord }
             var stored: [String: Any] = [
-                "event": item.event, "session_id": id, "ingest_key": item.ingestKey, "created_at": now,
+                "event": item.event, "session_id": id, "ingest_key": item.ingestKey,
                 "sequence": assignedSequence,
                 "provider_id": item.providerID.map { String($0.prefix(120)) } ?? NSNull(),
                 "model_id": item.modelID.map { String($0.prefix(120)) } ?? NSNull()
             ]
             if let prompt = item.prompt { stored["prompt"] = prompt }
             if let message = item.message { stored["message"] = message }
+            if scoped {
+                guard assignedSequence > 0, assignedSequence <= sequence else { throw PocketMemoryStoreError.invalidRecord }
+                prepared.append(stored)
+            }
+            if let existingIndex = savedEvents.firstIndex(where: { $0["ingest_key"] as? String == item.ingestKey }) {
+                if scoped && savedEvents[existingIndex...].contains(where: {
+                    $0["ingest_key"] as? String == item.ingestKey && !Self.sameScopedCaptureContent($0, stored, sessionID: id)
+                }) {
+                    throw PocketMemoryStoreError.revisionConflict(0)
+                }
+                if savedEvents[existingIndex]["sequence"] == nil {
+                    savedEvents[existingIndex]["sequence"] = assignedSequence
+                    record["events"] = savedEvents
+                    record["updated_at"] = now
+                    changedSessions.insert(id)
+                }
+                accepted.append(item.ingestKey)
+                records[id] = record
+                continue
+            }
+            guard savedEvents.count < 5_000 else { throw PocketMemoryStoreError.invalidRecord }
+            stored["created_at"] = now
             savedEvents.append(stored)
             let content = item.event == "user-prompt-submit" ? item.prompt : item.event == "assistant-response" ? item.message : nil
             if let content {
@@ -936,16 +932,28 @@ actor PocketMemoryStore {
             record["events"] = savedEvents
             record["messages"] = messages
             record["updated_at"] = now
+            changedSessions.insert(id)
             records[id] = record
             accepted.append(item.ingestKey)
         }
-        for (id, record) in records {
+        receipt["sequence"] = sequence
+        receipt["accepted_keys"] = acceptedKeys
+        let intentURL = directory.appendingPathComponent(".capture-intent.json")
+        if scoped {
+            if changedSessions.isEmpty && !receiptChanged { return accepted }
+            // The entire batch was checked against persisted and staged events
+            // while holding the writer lock. Only this write owns its intent.
+            let intent: [String: Any] = ["events": prepared, "ledger": receipt]
+            try write(JSONSerialization.data(withJSONObject: intent, options: [.sortedKeys]), to: intentURL)
+        }
+        for (id, record) in records where !scoped || changedSessions.contains(id) {
             let url = captureDirectory.appendingPathComponent("session-\(id).json")
             try write(JSONSerialization.data(withJSONObject: record, options: [.prettyPrinted, .sortedKeys]), to: url)
         }
-        receipt["sequence"] = sequence
-        receipt["accepted_keys"] = acceptedKeys
-        try write(JSONSerialization.data(withJSONObject: receipt, options: [.sortedKeys]), to: receiptURL)
+        if !scoped || receiptChanged {
+            try write(JSONSerialization.data(withJSONObject: receipt, options: [.sortedKeys]), to: receiptURL)
+        }
+        if scoped { try fileManager.removeItem(at: intentURL) }
         return accepted
     }
 
