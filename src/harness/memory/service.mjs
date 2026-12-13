@@ -99,6 +99,53 @@ function validateScopedEvents(events) {
   return validateMemoryEvents(events, { unicodeScalars:true });
 }
 
+function captureDataObject(value, fields) {
+  if (!value || Object.getPrototypeOf(value) !== Object.prototype) throw error('ERR_INVALID', 'Memory input is invalid');
+  const copied = {};
+  for (const key of Reflect.ownKeys(value)) {
+    const field = Object.getOwnPropertyDescriptor(value, key);
+    if (!fields.includes(key) || !field?.enumerable || !Object.hasOwn(field, 'value')) {
+      throw error('ERR_INVALID', 'Memory input is invalid');
+    }
+    copied[key] = field.value;
+  }
+  return Object.freeze(copied);
+}
+
+function ownerCaptureInput(input) {
+  const { namespace, events } = exactInput(captureDataObject(input, ['namespace', 'events']), ['namespace', 'events']);
+  const scope = captureDataObject(namespace, ['environment_id', 'project_id', 'thread_id', 'schema_version', 'note_revision']);
+  if (['environment_id', 'project_id', 'thread_id'].some(key => typeof scope[key] !== 'string' || !UUID.test(scope[key])) ||
+      !Array.isArray(events) || events.length < 1 || events.length > 32) throw error('ERR_INVALID', 'Memory input is invalid');
+  const batch = captureArray(events).map(item =>
+    captureDataObject(item, ['event', 'session_id', 'ingest_key', 'prompt', 'message', 'provider_id', 'model_id']));
+  if (batch.some(item => typeof item.event !== 'string' || typeof item.session_id !== 'string' || typeof item.ingest_key !== 'string')) {
+    throw error('ERR_INVALID', 'Memory event is invalid');
+  }
+  return Object.freeze({ namespace:scope, events:Object.freeze(batch) });
+}
+
+function captureArray(value) {
+  if (!Array.isArray(value) || Object.getPrototypeOf(value) !== Array.prototype || Reflect.ownKeys(value).length !== value.length + 1) {
+    throw error('ERR_INVALID', 'Memory array is invalid');
+  }
+  const copy = [];
+  for (let index = 0; index < value.length; index++) {
+    const field = Object.getOwnPropertyDescriptor(value, String(index));
+    if (!field?.enumerable || !Object.hasOwn(field, 'value')) throw error('ERR_INVALID', 'Memory array is invalid');
+    copy.push(field.value);
+  }
+  return copy;
+}
+
+function ownerCaptureKeys(result, expected) {
+  const receipt = captureDataObject(result, ['accepted_keys']);
+  const keys = receipt.accepted_keys;
+  if (!Array.isArray(keys) || keys.length !== expected.length ||
+      captureArray(keys).some((key, index) => key !== expected[index])) throw error('ERR_UNAVAILABLE', 'Memory capture owner is unavailable');
+  return { accepted_keys:expected };
+}
+
 function redactExportText(value) {
   const withBasicRedacted = String(value).replace(/(?<![A-Za-z0-9_])[Bb][Aa][Ss][Ii][Cc][\u0009-\u000D\u0020\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]+([^\u0009-\u000D\u0020\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF,;"'<>()\[\]{}]+)/g, (match, token) => {
     if (!/^[A-Za-z0-9+/]+={0,2}$/.test(token)) return match;
@@ -158,13 +205,15 @@ function validateIOError(cause, fallback = 'ERR_UNAVAILABLE') {
 
 export class MemoryHarnessService {
   #withRecallGrant;
+  #submitCapture;
 
-  constructor({ root, now = () => Date.now(), pageSize = 100, policy, association, withRecallGrant } = {}) {
-    if (typeof root !== 'string' || !root) throw error('ERR_INVALID', 'Memory store root is required');
+  constructor({ root, now = () => Date.now(), pageSize = 100, policy, association, withRecallGrant, submitCapture } = {}) {
+    if (submitCapture !== undefined && typeof submitCapture !== 'function') throw error('ERR_INVALID', 'Memory capture owner port is invalid');
+    if ((root !== undefined || submitCapture === undefined) && (typeof root !== 'string' || !root)) throw error('ERR_INVALID', 'Memory store root is required');
     if (typeof now !== 'function' || !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100) {
       throw error('ERR_INVALID', 'Memory service configuration is invalid');
     }
-    this.root = path.resolve(root);
+    this.root = root === undefined ? undefined : path.resolve(root);
     this.now = now;
     this.pageSize = pageSize;
     if (policy !== undefined && typeof policy !== 'function') throw error('ERR_INVALID', 'Memory policy port is invalid');
@@ -173,6 +222,7 @@ export class MemoryHarnessService {
     this.policy = policy;
     this.association = association;
     this.#withRecallGrant = withRecallGrant;
+    this.#submitCapture = submitCapture;
   }
 
   async #authorize(auth, namespace, scope, options = {}) {
@@ -192,11 +242,39 @@ export class MemoryHarnessService {
   }
 
   async captureScoped(auth, input) {
-    const { namespace:rawNamespace, events } = exactInput(input, ['namespace', 'events']);
+    let ownerInput;
+    if (this.#submitCapture) {
+      try { ownerInput = ownerCaptureInput(input); }
+      catch { throw error('ERR_INVALID', 'Memory input is invalid'); }
+    }
+    const { namespace:rawNamespace, events } = exactInput(ownerInput ?? input, ['namespace', 'events']);
     const namespace = validateNamespace(rawNamespace);
     let validated;
     try { validated = validateScopedEvents(events); }
     catch (cause) { throw validateIOError(cause, 'ERR_INVALID'); }
+    if (ownerInput) {
+      // The private port receives the original wire fields, not a store
+      // intent or the normalized materialization records.
+      let identity;
+      try {
+        const claims = {};
+        for (const key of ['principal_id', 'environment_id', 'aggregate_id', 'thread_id']) {
+          const value = Object.getOwnPropertyDescriptor(auth, key)?.value;
+          if (typeof value !== 'string' || !UUID.test(value)) throw new Error();
+          claims[key] = value;
+        }
+        const scopes = captureArray(Object.getOwnPropertyDescriptor(auth, 'scopes')?.value);
+        if (scopes.some(scope => typeof scope !== 'string')) throw new Error();
+        identity = Object.freeze({ ...claims, scopes:Object.freeze(scopes) });
+      } catch { throw error('ERR_FORBIDDEN', 'Memory identity is not authorized for this environment'); }
+      await this.#authorize(identity, namespace, 'memory.write');
+      try {
+        const result = await this.#submitCapture(identity, ownerInput);
+        return ownerCaptureKeys(result, validated.map(event => event.ingest_key));
+      } catch {
+        throw error('ERR_UNAVAILABLE', 'Memory capture owner is unavailable', { retryable:true });
+      }
+    }
     await this.#authorize(auth, namespace, 'memory.write');
     try { return { accepted_keys:await (await this.#storeFor(namespace)).captureScoped(validated) }; }
     catch (cause) { throw validateIOError(cause); }
@@ -488,6 +566,7 @@ export class MemoryHarnessService {
   }
 
   async #storeFor(namespace) {
+    if (this.root === undefined) throw error('ERR_UNAVAILABLE', 'Memory store is unavailable', { retryable:true });
     const rootInfo = await lstat(this.root).catch(async (cause) => {
       if (cause.code !== 'ENOENT') throw cause;
       await mkdir(this.root, { recursive:true, mode:0o700 });
