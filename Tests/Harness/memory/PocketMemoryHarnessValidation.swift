@@ -151,6 +151,23 @@ struct PocketMemoryHarnessValidation {
             ingestKey: "prompt-1", prompt: "postgres project notes", message: nil,
             providerID: nil, modelID: nil)
 
+        let unused = root.appendingPathComponent("unused-owner-store")
+        let owner = PocketMemoryHarnessService(directory: unused, policy: { _, _, _, _ in true },
+            association: { _, _ in true }, submitCapture: { _, ns, batch in
+                guard ns == namespaceA, batch.count == 2 else { throw PocketMemoryStoreError.invalidInput }
+                return PocketMemoryCaptureResponse(acceptedKeys: batch.map(\.ingestKey))
+            })
+        let ownerResult = try await owner.captureScoped(authA, namespace: namespaceA, events: [event, event])
+        precondition(ownerResult.acceptedKeys == ["prompt-1", "prompt-1"])
+        let badAck = PocketMemoryHarnessService(directory: unused, policy: { _, _, _, _ in true },
+            association: { _, _ in true }, submitCapture: { _, _, _ in PocketMemoryCaptureResponse(acceptedKeys: ["invalid"]) })
+        for client in [owner, badAck] {
+            do {
+                _ = try await client.captureScoped(authA, namespace: namespaceA, events: [event])
+                fatalError("Owner failure or wrong acknowledgement was accepted")
+            } catch PocketMemoryStoreError.unavailable {}
+        }
+        precondition(!FileManager.default.fileExists(atPath: unused.path))
         let accepted = try await service.captureScoped(authA, namespace: namespaceA, events: [event])
         let absentPolicy = PocketMemoryHarnessService(directory: root)
         do {

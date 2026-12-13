@@ -3,6 +3,8 @@ import Foundation
 actor PocketMemoryHarnessService {
     typealias Policy = @Sendable (PocketMemoryAuthorization, PocketMemoryNamespace, String, Bool) async throws -> Bool
     typealias Association = @Sendable (PocketMemoryAuthorization, PocketMemoryNamespace) async throws -> Bool
+    typealias SubmitCapture = @Sendable (PocketMemoryAuthorization, PocketMemoryNamespace, [PocketMemoryIncomingEvent]) async throws -> PocketMemoryCaptureResponse
+    private let submitCapture: SubmitCapture?
     private let rootStore: PocketMemoryStore
     private var stores: [String: PocketMemoryStore] = [:]
     private let policy: Policy?
@@ -10,10 +12,11 @@ actor PocketMemoryHarnessService {
     private let now: @Sendable () -> Int64
 
     init(directory: URL, policy: Policy? = nil, association: Association? = nil,
-         now: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1_000) }) {
+         submitCapture: SubmitCapture? = nil, now: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1_000) }) {
         rootStore = PocketMemoryStore(directory: directory)
         self.policy = policy
         self.association = association
+        self.submitCapture = submitCapture
         self.now = now
     }
 
@@ -32,6 +35,16 @@ actor PocketMemoryHarnessService {
             if event.event == "assistant-response" && (event.message ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { throw PocketMemoryStoreError.invalidInput }
         }
         let namespace = try await authorize(auth, namespace: rawNamespace, scope: "memory.write")
+        if let submitCapture {
+            guard namespace.projectID != nil, namespace.threadID != nil else { throw PocketMemoryStoreError.scopeDenied }
+            // Preserve the client's original namespace revision. An owner error
+            // must never fall through to a second writer in the local store.
+            do {
+                let ack = try await submitCapture(auth, rawNamespace, events)
+                guard ack.acceptedKeys == events.map(\.ingestKey) else { throw PocketMemoryStoreError.unavailable }
+                return ack
+            } catch { throw PocketMemoryStoreError.unavailable }
+        }
         let store = try await store(for: namespace)
         return PocketMemoryCaptureResponse(acceptedKeys: try await store.captureScoped(events))
     }
