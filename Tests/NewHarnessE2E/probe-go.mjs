@@ -128,3 +128,19 @@ export function verifyLostAck(stdout) {
   if (lines.length !== 1 || match?.[1] !== JSON.stringify(restart)) throw new Error('invalid provider restart evidence');
   return { ...restart };
 }
+
+// The isolated diagnostics parent consumes both output streams from the host.
+// Only this named test, after the child has finished, may emit the success marker.
+export function verifyDiagnosticsIsolation(result, expected) {
+  let seen = false;
+  const verified = verifyGoTests(result, expected, (pkg, name, output) => {
+    if (!output.includes('DIAGNOSTICS_V1_ISOLATION_OK')) return;
+    if (seen || pkg !== 'internal/harnessauth' || name !== 'TestDiagnosticsV1PrivateIsolation' ||
+        !/^ +diagnostics_v1_isolation_integration_test\.go:[1-9]\d*: DIAGNOSTICS_V1_ISOLATION_OK\n$/.test(output)) {
+      throw new Error('invalid diagnostics isolation marker');
+    }
+    seen = true;
+  });
+  if (!seen) throw new Error('missing diagnostics isolation marker');
+  return verified;
+}

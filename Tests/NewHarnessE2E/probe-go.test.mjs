@@ -114,3 +114,21 @@ test('provider failure stage requires an exact allowlisted marker in the failed 
   assert.equal(classify(marker, js), failure);
   assert.equal(classify('provider Swift stream closed before ready'), failure);
 });
+
+test('diagnostics isolation marker must occur once in the verified parent', async () => {
+  const {verifyDiagnosticsIsolation} = await import('./probe-go.mjs');
+  const name = 'TestDiagnosticsV1PrivateIsolation';
+  const suite = 'internal/harnessauth';
+  const Package = 'github.com/irinery/pocketkernel/' + suite;
+  const line = {Package, Action:'output', Test:name,
+    Output:'    diagnostics_v1_isolation_integration_test.go:86: DIAGNOSTICS_V1_ISOLATION_OK\n'};
+  const verify = (...events) => verifyDiagnosticsIsolation({status:0,stderr:'',
+    stdout:[...events, {Package,Action:'pass',Test:name}, {Package,Action:'pass'}].map(row => JSON.stringify(row)).join('\n')},
+    {[suite]:[name]});
+  verify(line);
+  assert.throws(() => verify());
+  assert.throws(() => verify(line,line));
+  assert.throws(() => verify({...line, Test:'TestDiagnosticsV1IsolationHostChild'}));
+  assert.throws(() => verify({...line, Output:line.Output + 'extra'}));
+  assert.throws(() => verify(line, {Package,Action:'skip',Test:name}));
+});

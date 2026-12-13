@@ -11,7 +11,7 @@ import { readDependencyPins } from './dependency-pins.mjs';
 import { exportGitSnapshot } from './git-snapshot.mjs';
 import { isolatedEnvironment } from './isolated-environment.mjs';
 import { runWithinDeadline } from './deadline-sync.mjs';
-import { goFailureCategory, fitsProviderSocket, checkProviderOutput, verifyGoTests, verifyProviderClients, verifyLostAck } from './probe-go.mjs';
+import { goFailureCategory, fitsProviderSocket, checkProviderOutput, verifyDiagnosticsIsolation, verifyGoTests, verifyProviderClients, verifyLostAck } from './probe-go.mjs';
 import { prepareDiagnosticsSources, prepareRecallSources, recallCases, descriptorCases, writeCases, captureCases, captureFileCases, captureReplayCases, capturePublicationDenials, resumeDenials, hostedCaptureTests, reconcileCases, requiredRecallTests } from './kernel-recall-proof.mjs';
 import { runMemoryProjectionProcessProof } from '../Harness/memory/projection-process-proof.mjs';
 import { runMemoryServiceProof } from './memory-service.mjs';
@@ -56,6 +56,7 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
       '-run', '^(' + names.join('|') + ')$', ...Object.keys(expected).map(pkg => './' + pkg)];
     const result = await go(kernel, args, env);
     try {
+      if (scenario === 'SERVICE-0016' && expected['internal/harnessauth']) return verifyDiagnosticsIsolation(result, expected);
       return verifyGoTests(result, expected, scenario === 'SERVICE-0003' ? checkProviderOutput : undefined);
     } catch (error) {
       console.error('Go check: ' + goFailureCategory(result, expected));
@@ -220,7 +221,7 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
       'internal/harnessdiagnosticstest': ['TestMiddlewarePinRejectsInvalidImmutableMode',
         'TestMiddlewarePinImmutableRejectsLocalOwnerFile'],
       'internal/harnessauth': ['TestHealthHostWithPrivateMiddleware', 'TestHealthHostWithPrivateMiddleware/R1Client',
-      'TestHealthHostWithPrivateMiddleware/R1Inventory',
+      'TestHealthHostWithPrivateMiddleware/R1Inventory', 'TestDiagnosticsV1PrivateIsolation',
       'TestHealthHostWithPrivateMiddleware/VersionNegotiation', 'TestDiagnosticsR1Server', 'TestDiagnosticsPicker', 'TestDiagnosticsExportWire', 'TestDiagnosticsExportRecoversLostACK'],
       'internal/harnessdiagnostics':['TestSnapshotQueryPrivateHTTP',
         ...['closed_input', 'closed_input/run_denied', 'closed_input/null_run', 'closed_input/duplicate',
@@ -241,6 +242,8 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
       export_command: { accepted: 202, duplicate: 200, receipt_and_result: true, effects: 1, rejected_revision: 409, foreign_denied: true, revoked_denied: true },
       snapshot_query: { private_http: true, saved_preview: true, unauthorized_run: 403, null_run: 400, revoked_during_request: true },
       r1_stream: { authenticated_sse:true, watcher_before_mutation:true, replay_deduplicated:true, revoked_stream_closed:true },
+      v1_isolation: { max_bytes:1024, oversized_body:true, filtered_event:true, child_output_private:true,
+        saved_reports:2, truncated_on_request:true, exact_file:true, effects:1 },
       r1_inventory: { boundary:101, pages:[100,1], final_seq:103, revision:4, applied:1, fresh_equal:true,
         preview_count:100, truncated:true, foreign_cursor_denied:true, revoked_cache_discarded:true },
       r1_client: { pages: 2, boundary: 2, scanned: 4, applied: 1, foreign_cursor_denied: true, revoked: true } },

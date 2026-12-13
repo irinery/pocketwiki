@@ -353,6 +353,8 @@ jobs:
           fi
           if PK_DIAGNOSTICS_IMMUTABLE=1 node Tests/NewHarnessE2E/service-probes.mjs --report-dir "$partial/0016" --only-service SERVICE-0016; then
             jq -ce 'select(.version==2 and .status=="partial" and .gate_passed==false and .observations.client_preview.exact_bytes==true
+                 and .observations.v1_isolation.exact_file==true
+                 and .observations.v1_isolation.child_output_private==true
                  and .observations.r1_inventory.pages==[100,1]
                  and .observations.r1_inventory.fresh_equal==true
                  and .observations.export_command.receipt_and_result==true
@@ -364,6 +366,7 @@ jobs:
                  and .observations.export_expiry_boundary_checked==true)
                  | {scenario,exact_bytes:.observations.client_preview.exact_bytes,export_count:.observations.client_preview.export_count,pin_mismatch_denied:.observations.bridge_bootstrap.pin_mismatch_denied,
                     child_exit_no_tcp:.observations.bridge_bootstrap.child_exit_no_tcp,
+                    v1_isolation:.observations.v1_isolation,
                     r1_inventory:.observations.r1_inventory,
                     export_command:.observations.export_command,
                     immutable_executable:.observations.bridge_bootstrap.immutable_executable,
