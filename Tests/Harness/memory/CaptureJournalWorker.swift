@@ -155,10 +155,7 @@ private struct Payload {
         }
         let uuidPattern = #"^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z"#
         let keyPattern = #"^[A-Za-z0-9_-]{1,64}\z"#
-        let whitespace = CharacterSet(
-            charactersIn:
-                "\u{feff}\t\n\u{000b}\u{000c}\r \u{00a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}"
-        )
+        let whitespace = PocketMemoryIncomingEvent.captureWhitespace
         var records: [String: [String: Any]] = [:]
         var seen: [String: Payload] = [:]
         var seq = 0

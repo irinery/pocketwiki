@@ -23,6 +23,7 @@ actor PocketMemoryHarnessService {
     func captureScoped(_ auth: PocketMemoryAuthorization, namespace rawNamespace: PocketMemoryNamespace,
                        events: [PocketMemoryIncomingEvent]) async throws -> PocketMemoryCaptureResponse {
         guard (1...32).contains(events.count) else { throw PocketMemoryStoreError.invalidInput }
+        let whitespace: CharacterSet = submitCapture == nil ? .whitespacesAndNewlines : PocketMemoryIncomingEvent.captureWhitespace
         for event in events {
             guard UUID(uuidString: event.sessionID)?.uuidString.lowercased() == event.sessionID,
                   ["session-start", "user-prompt-submit", "assistant-response", "stop", "session-end"].contains(event.event),
@@ -31,8 +32,8 @@ actor PocketMemoryHarnessService {
                   (event.providerID?.unicodeScalars.count ?? 0) <= 120, (event.modelID?.unicodeScalars.count ?? 0) <= 120,
                   event.event == "user-prompt-submit" || event.prompt == nil,
                   event.event == "assistant-response" || event.message == nil else { throw PocketMemoryStoreError.invalidInput }
-            if event.event == "user-prompt-submit" && (event.prompt ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { throw PocketMemoryStoreError.invalidInput }
-            if event.event == "assistant-response" && (event.message ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { throw PocketMemoryStoreError.invalidInput }
+            if event.event == "user-prompt-submit" && (event.prompt ?? "").trimmingCharacters(in: whitespace).isEmpty { throw PocketMemoryStoreError.invalidInput }
+            if event.event == "assistant-response" && (event.message ?? "").trimmingCharacters(in: whitespace).isEmpty { throw PocketMemoryStoreError.invalidInput }
         }
         let namespace = try await authorize(auth, namespace: rawNamespace, scope: "memory.write")
         if let submitCapture {

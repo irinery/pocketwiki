@@ -159,6 +159,14 @@ struct PocketMemoryHarnessValidation {
             })
         let ownerResult = try await owner.captureScoped(authA, namespace: namespaceA, events: [event, event])
         precondition(ownerResult.acceptedKeys == ["prompt-1", "prompt-1"])
+        for text in ["\u{0085}", "\u{200b}", "\u{feff}"] {
+            let unicodeEvent = PocketMemoryIncomingEvent(event: event.event, sessionID: session, ingestKey: event.ingestKey,
+                prompt: text, message: nil, providerID: nil, modelID: nil)
+            do {
+                _ = try await owner.captureScoped(authA, namespace: namespaceA, events: [unicodeEvent, unicodeEvent])
+                precondition(text != "\u{feff}")
+            } catch PocketMemoryStoreError.invalidInput { precondition(text == "\u{feff}") }
+        }
         let badAck = PocketMemoryHarnessService(directory: unused, policy: { _, _, _, _ in true },
             association: { _, _ in true }, submitCapture: { _, _, _ in PocketMemoryCaptureResponse(acceptedKeys: ["invalid"]) })
         for client in [owner, badAck] {
