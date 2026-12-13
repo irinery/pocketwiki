@@ -43,7 +43,10 @@ export const captureFileCases = Object.freeze([
   'substituted_journal', 'invalid_output', 'missing_after_archive'
 ]);
 
-export const captureReplayCases = Object.freeze(['js/lost_ack', 'js/before_receipt', 'swift/lost_ack', 'swift/before_receipt']);
+export const captureReplayCases = Object.freeze([
+  'js/lost_ack', 'js/before_receipt', 'js/reconcile_lost_ack',
+  'swift/lost_ack', 'swift/before_receipt', 'swift/reconcile_lost_ack'
+]);
 export const reconcileCases = Object.freeze([
   'pending_journal', 'revoked', 'association_aba', 'stale_generation', 'changed_session', 'missing_ledger', 'canceled_verification'
 ]);

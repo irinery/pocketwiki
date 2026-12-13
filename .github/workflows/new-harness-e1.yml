@@ -258,7 +258,7 @@ jobs:
           done
           partial=$(mktemp -d "$TMPDIR/nh-e2-XXXXXXXX")
           for id in 0013 0016; do
-            node Tests/NewHarnessE2E/service-probes.mjs --only-service "SERVICE-$id" --report-dir "$partial/$id" || failed=1
+            node Tests/NewHarnessE2E/service-probes.mjs --report-dir "$partial/$id" --only-service "SERVICE-$id" || failed=1
           done
           exit "$failed"
       - name: Verify artifacts and identities on the producing runner

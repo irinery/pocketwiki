@@ -40,11 +40,25 @@ export async function runComposerService({ root, kernelRoot, artifactDir, tempHo
     const result = await runWithinDeadline(process.execPath, ['Tests/Harness/composer/' + name + '.test.mjs'], {
       env: { ...env, POCKETWIKI_RECEIPT_HOST: executable }, cwd: wiki, oneIPCMessage: true, maxBuffer: 65_536
     }, deadline);
-    if (result.status !== 0) return failure(artifactDir, name, result.error?.code === 'ETIMEDOUT');
+    if (result.status !== 0) {
+      // Only emit a closed category. Child output can contain private paths or payloads.
+      const timeout = result.error?.code === 'ETIMEDOUT';
+      const category = timeout ? 'timeout'
+        : result.stderr?.includes('error:') && result.stderr.includes('secure-read.c') ? 'reader-build'
+        : result.stdout?.includes('ERR_ASSERTION') ? 'assertion'
+        : result.stdout?.includes('ERR_MODULE_NOT_FOUND') ? 'dependency'
+        : result.error?.message === 'missing scenario IPC' ? 'missing-ipc'
+        : result.error ? 'process' : 'scenario';
+      console.error('SERVICE-0005 ' + name + ' failed: ' + category);
+      return failure(artifactDir, name, timeout);
+    }
     observations.push(result.observation);
   }
   try { validateComposerObservations(observations); }
-  catch { return failure(artifactDir, 'observations', false); }
+  catch {
+    console.error('SERVICE-0005 failed: observations');
+    return failure(artifactDir, 'observations', false);
+  }
   const proof = { version: 1, id: 'SERVICE-0005', nonce, identity, auth_mode: 'host_local',
     seed: DEFAULT_FIXTURE_SEED, observations };
   const bytes = Buffer.from(JSON.stringify(proof) + '\n');
