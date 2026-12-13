@@ -25,14 +25,19 @@ function validateGrant(grant) {
   if (!Number.isInteger(grant?.rootFd) || grant.rootFd < 3 || typeof grant.readerPath !== 'string' || !path.isAbsolute(grant.readerPath)) {
     throw unavailable();
   }
+  if (grant.immutableReaderGid !== undefined &&
+      (process.platform !== 'darwin' || process.geteuid() === 0 || grant.immutableReaderGid !== process.getegid())) throw unavailable();
 }
 
 // Detect descriptor reuse and observable root changes between helper calls.
 // Descendant isolation still requires the host's lease.
-function rootStamp(fd) {
+function rootStamp({ rootFd, immutableReaderGid }) {
   try {
-    const stat = fstatSync(fd, { bigint:true });
-    if (stat.isDirectory() && stat.uid === BigInt(process.geteuid()) && !(stat.mode & 0o022n)) {
+    const stat = fstatSync(rootFd, { bigint:true });
+    const allowed = immutableReaderGid === undefined
+      ? stat.uid === BigInt(process.geteuid()) && !(stat.mode & 0o022n)
+      : stat.uid === 0n && stat.gid === BigInt(immutableReaderGid) && (stat.mode & 0o7777n) === 0o550n;
+    if (stat.isDirectory() && allowed) {
       return [stat.dev, stat.ino, stat.uid, stat.gid, stat.mode, stat.nlink, stat.mtimeNs, stat.ctimeNs].join('/');
     }
   } catch {}
@@ -104,9 +109,11 @@ async function readNote(grant, namespace, relative, signal) {
   return { content:note.content, revision:note.revision };
 }
 
-async function* readSessions({ rootFd, readerPath }, relative, signal, deadline) {
+async function* readSessions({ rootFd, readerPath, immutableReaderGid }, relative, signal, deadline) {
   if (signal.aborted) throw timedOut();
-  const child = spawn(readerPath, ['scan', relative], { env:{}, stdio:['ignore', 'pipe', 'ignore', rootFd] });
+  const args = ['scan', relative];
+  if (immutableReaderGid !== undefined) args.push(String(immutableReaderGid));
+  const child = spawn(readerPath, args, { env:{}, stdio:['ignore', 'pipe', 'ignore', rootFd] });
   let spawnFailed = false;
   child.on('error', () => { spawnFailed = true; });
   const closed = new Promise((resolve) => child.once('close', resolve));
@@ -188,12 +195,13 @@ export async function withTrustedMemoryRecall(withGrant, request, { authorize, r
     let completed;
     const completion = Symbol();
     const useGrant = async (grant) => {
-      const config = { rootFd:grant?.rootFd, readerPath:grant?.readerPath };
+      const config = { rootFd:grant?.rootFd, readerPath:grant?.readerPath, immutableReaderGid:grant?.immutableReaderGid };
       validateGrant(config);
-      const stamp = rootStamp(config.rootFd);
+      if (config.immutableReaderGid !== undefined && (request.personal || !request.namespace.project_id)) throw unavailable();
+      const stamp = rootStamp(config);
       const assertLive = () => {
         if (signal.aborted || performance.now() >= deadline) throw timedOut();
-        if (rootStamp(config.rootFd) !== stamp) throw unavailable();
+        if (rootStamp(config) !== stamp) throw unavailable();
       };
       const { namespace, personal } = request;
       const relative = relativeNamespace(namespace);

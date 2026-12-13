@@ -24,7 +24,7 @@ async function run() {
   const header = split === -1 ? frame : frame.subarray(0, split);
   if (header.length > headerLimit) throw new Error();
   const utf8 = new TextDecoder('utf-8', { fatal:true, ignoreBOM:true });
-  const { grant, descriptor, wait_after_read, question_bytes } = parseUnique(utf8.decode(header));
+  const { grant, descriptor, wait_after_read, question_bytes, immutable_reader_gid } = parseUnique(utf8.decode(header));
   let question = 'postgres inherited';
   if (split === -1) {
     if (question_bytes !== undefined) throw new Error();
@@ -34,10 +34,14 @@ async function run() {
     question = utf8.decode(frame.subarray(split + 1));
   }
   const { principal_id, environment_id, project_id, thread_id } = grant;
+  if (immutable_reader_gid !== undefined &&
+      (process.platform !== 'darwin' || process.geteuid() === 0 || immutable_reader_gid !== process.getegid())) throw new Error();
   const assertDescriptor = () => {
     const stat = fstatSync(3, { bigint:true });
-    if (!stat.isDirectory() || stat.dev.toString() !== descriptor.dev || stat.ino.toString() !== descriptor.ino ||
-        stat.uid !== BigInt(process.geteuid()) || (stat.mode & 0o077n) !== 0n) throw new Error();
+    const allowed = immutable_reader_gid === undefined
+      ? stat.uid === BigInt(process.geteuid()) && (stat.mode & 0o077n) === 0n
+      : stat.uid === 0n && stat.gid === BigInt(immutable_reader_gid) && (stat.mode & 0o7777n) === 0o550n;
+    if (!stat.isDirectory() || stat.dev.toString() !== descriptor.dev || stat.ino.toString() !== descriptor.ino || !allowed) throw new Error();
   };
   assertDescriptor();
   const matches = (identity, namespace) => identity.principal_id === principal_id &&
@@ -50,7 +54,7 @@ async function run() {
         throw new Error();
       }
       assertDescriptor();
-      const completion = await useGrant({ rootFd:3, readerPath });
+      const completion = await useGrant({ rootFd:3, readerPath, immutableReaderGid:immutable_reader_gid });
       assertDescriptor();
       return completion;
     }

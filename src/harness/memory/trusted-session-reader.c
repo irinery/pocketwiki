@@ -11,17 +11,83 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef __APPLE__
+#include <sys/acl.h>
+#include <sys/mount.h>
+#endif
+
 #define MAX_BYTES (16 * 1024 * 1024)
 #define SESSION_LIMIT 500
 #define SESSION_NAME_SIZE 49
 
 enum { UNAVAILABLE = 11, MISSING = 12, PENDING_INTENT = 13 };
 
+static int immutable;
+static gid_t reader_gid;
+static dev_t root_device;
+
+#ifdef __APPLE__
+static int no_extended_acl(int fd) {
+    errno = 0;
+    acl_t acl = acl_get_fd_np(fd, ACL_TYPE_EXTENDED);
+    if (!acl) return errno == ENOENT;
+    acl_free(acl);
+    return 0;
+}
+
+static int immutable_profile(const char *arg) {
+    if (!*arg || strspn(arg, "0123456789") != strlen(arg) || geteuid() == 0 ||
+        getuid() != geteuid() || getgid() != getegid()) return 0;
+    char *end;
+    errno = 0;
+    unsigned long gid = strtoul(arg, &end, 10);
+    if (errno || *end || gid != (unsigned long)getegid()) return 0;
+    struct stat st;
+    struct statfs fs;
+    int flags = fcntl(3, F_GETFL);
+    if (flags < 0 || (flags & O_ACCMODE) != O_RDONLY || fstat(3, &st) || fstatfs(3, &fs) || strcmp(fs.f_fstypename, "apfs") ||
+        !(fs.f_flags & MNT_LOCAL) || (fs.f_flags & MNT_IGNORE_OWNERSHIP)) return 0;
+    root_device = st.st_dev;
+    reader_gid = (gid_t)gid;
+    immutable = 1;
+    return 1;
+}
+#endif
+
+static int immutable_metadata(const struct stat *st, int directory) {
+    mode_t mode = directory ? S_IFDIR | 0550 : S_IFREG | 0440;
+    return st->st_uid == 0 && st->st_gid == reader_gid && st->st_dev == root_device &&
+        st->st_mode == mode && (directory || (st->st_nlink == 1 && st->st_size >= 0 && st->st_size <= MAX_BYTES));
+}
+
 static int trusted_stat(int fd, int directory, struct stat *st) {
-    if (fstat(fd, st) || st->st_uid != geteuid() || (st->st_mode & 0022)) return 0;
+    if (fstat(fd, st)) return 0;
+    if (immutable) {
+#ifdef __APPLE__
+        return immutable_metadata(st, directory) && no_extended_acl(fd);
+#endif
+        return 0;
+    }
+    if (st->st_uid != geteuid() || (st->st_mode & 0022)) return 0;
     if (directory) return S_ISDIR(st->st_mode);
     return S_ISREG(st->st_mode) && st->st_nlink == 1 && st->st_size >= 0 && st->st_size <= MAX_BYTES;
 }
+
+#ifdef __APPLE__
+static int immutable_ancestry(void) {
+    const int flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+    int parent = openat(3, "..", flags);
+    if (parent < 0) return 0;
+    struct stat st;
+    int private = trusted_stat(parent, 1, &st) ? openat(parent, "..", flags) : -1;
+    close(parent);
+    if (private < 0) return 0;
+    int valid = !fstat(private, &st) && st.st_dev == root_device && st.st_uid == geteuid() &&
+        st.st_mode == (S_IFDIR | 0700) && no_extended_acl(private);
+    close(private);
+    return valid;
+}
+#endif
 
 static int open_beneath(char *part, int directory, int *result, int *parent, char **name) {
     int dir = dup(3);
@@ -157,9 +223,13 @@ static int scan_sessions(int captures) {
         errno = 0;
         struct dirent *entry = readdir(dir);
         if (!entry) { if (errno) result = UNAVAILABLE; break; }
-        if (!session_name(entry->d_name)) continue;
+        if (!session_name(entry->d_name)) {
+            if (immutable && strcmp(entry->d_name, ".") && strcmp(entry->d_name, "..")) { result = UNAVAILABLE; break; }
+            continue;
+        }
         struct stat st;
         if (fstatat(dirfd(dir), entry->d_name, &st, AT_SYMLINK_NOFOLLOW)) { result = UNAVAILABLE; break; }
+        if (immutable && !immutable_metadata(&st, 0)) { result = UNAVAILABLE; break; }
         if (!S_ISREG(st.st_mode) || st.st_size < 0 || st.st_size > MAX_BYTES) continue;
 #ifdef __APPLE__
         struct candidate item = { .mtime = st.st_mtimespec };
@@ -196,7 +266,7 @@ static int scan_namespace(int directory) {
         if (errno != ENOENT) return UNAVAILABLE;
     }
     int captures = openat(directory, "captures", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK);
-    if (captures < 0) return errno == ENOENT ? 0 : UNAVAILABLE;
+    if (captures < 0) return !immutable && errno == ENOENT ? 0 : UNAVAILABLE;
     struct stat st;
     if (!trusted_stat(captures, 1, &st)) { close(captures); return UNAVAILABLE; }
     struct stat named, after;
@@ -215,34 +285,45 @@ static int scan_namespace(int directory) {
 
 int main(int argc, char **argv) {
     struct stat st;
-    if (argc != 3 || !argv[2][0] || argv[2][0] == '/' || !trusted_stat(3, 1, &st)) return UNAVAILABLE;
+#ifdef __APPLE__
+    if (argc == 4 && !immutable_profile(argv[3])) return UNAVAILABLE;
+#endif
+    if ((argc != 3 && !immutable) || !argv[2][0] || argv[2][0] == '/' || !trusted_stat(3, 1, &st)) return UNAVAILABLE;
+#ifdef __APPLE__
+    if (immutable && !immutable_ancestry()) return UNAVAILABLE;
+#endif
+    int check = immutable && !strcmp(argv[1], "check-tree");
     int scan = !strcmp(argv[1], "scan");
-    if (!scan && strcmp(argv[1], "read")) return UNAVAILABLE;
+    if (immutable && !scan && !check) return UNAVAILABLE;
+    if (!scan && !check && strcmp(argv[1], "read")) return UNAVAILABLE;
+    int directory = scan || check;
     int result;
     char *path = strdup(argv[2]);
     char *verify_path = strdup(argv[2]);
     if (!path || !verify_path) { free(path); free(verify_path); return UNAVAILABLE; }
     int parent = -1;
     char *name = NULL;
-    int fd = open_beneath(path, scan, &result, &parent, &name);
-    if (fd < 0) { free(path); free(verify_path); return result; }
+    int fd = open_beneath(path, directory, &result, &parent, &name);
+    if (fd < 0) { free(path); free(verify_path); return immutable ? UNAVAILABLE : result; }
     struct stat opened, named, after;
-    if (!trusted_stat(fd, scan, &opened) || fstatat(parent, name, &named, AT_SYMLINK_NOFOLLOW) || !same_stat(&opened, &named)) result = UNAVAILABLE;
+    if (!trusted_stat(fd, directory, &opened) || fstatat(parent, name, &named, AT_SYMLINK_NOFOLLOW) || !same_stat(&opened, &named)) result = UNAVAILABLE;
+    else if (check) result = 0;
     else result = scan ? scan_namespace(fd) : read_file(fd, parent, name, &opened, NULL);
-    if (result == 0 && (!trusted_stat(fd, scan, &after) || !same_stat(&opened, &after) || fstatat(parent, name, &named, AT_SYMLINK_NOFOLLOW) || !same_stat(&opened, &named))) result = UNAVAILABLE;
+    if (result == 0 && (!trusted_stat(fd, directory, &after) || !same_stat(&opened, &after) || fstatat(parent, name, &named, AT_SYMLINK_NOFOLLOW) || !same_stat(&opened, &named))) result = UNAVAILABLE;
     if (result == 0) {
         int verified_parent = -1, verify_result;
         char *verified_name = NULL;
-        int verified = open_beneath(verify_path, scan, &verify_result, &verified_parent, &verified_name);
+        int verified = open_beneath(verify_path, directory, &verify_result, &verified_parent, &verified_name);
         if (verified < 0) result = UNAVAILABLE;
         else {
             struct stat checked, entry;
-            if (!trusted_stat(verified, scan, &checked) || !same_stat(&opened, &checked) ||
+            if (!trusted_stat(verified, directory, &checked) || !same_stat(&opened, &checked) ||
                 fstatat(verified_parent, verified_name, &entry, AT_SYMLINK_NOFOLLOW) || !same_stat(&opened, &entry)) result = UNAVAILABLE;
             close(verified_parent);
             close(verified);
         }
     }
+    if (immutable && (!trusted_stat(3, 1, &after) || !same_stat(&st, &after))) result = UNAVAILABLE;
     close(parent);
     close(fd);
     free(path);
