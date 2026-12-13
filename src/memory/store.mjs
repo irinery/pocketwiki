@@ -1,5 +1,4 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
 import { constants as fsConstants } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { mkdir, readFile, readdir, rename, writeFile, chmod, lstat, realpath, unlink, open } from 'node:fs/promises';
@@ -129,6 +128,8 @@ function serializeWrite(key, operation) {
   const root = key.replace(/:(note|capture)$/, '');
   const previous = writeQueues.get(root) || Promise.resolve();
   const next = previous.catch(() => {}).then(async () => {
+    // Only operations taking the writer lock need SQLite. Descriptor-based recall does not.
+    const { DatabaseSync } = await import('node:sqlite');
     const directory = await secureDirectory(root);
     const file = path.join(directory, '.harness-writer.sqlite3');
     let fd;

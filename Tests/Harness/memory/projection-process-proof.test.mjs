@@ -47,6 +47,14 @@ test('rejeita chaves JSON duplicadas e comandos desconhecidos sem eco', () => {
 });
 
 
+// Node 22 emits its own experimental notice when the notes lock first
+// loads SQLite. No worker output, arbitrary PID or extra bytes are allowed.
+function assertNotesStderr(result) {
+  if (result.stderr.length === 0) return;
+  const warning = Buffer.from(`(node:${result.pid}) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use \`node --trace-warnings ...\` to show where the warning was created)\n`);
+  assert.ok(process.versions.node.startsWith('22.') && result.stderr.equals(warning), 'unexpected notes worker stderr');
+}
+
 test('leitor de notas aceita apenas grant de projeto e o diretório no descritor', async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'memory-notes-reader-'));
   const other = mkdtempSync(path.join(os.tmpdir(), 'memory-notes-other-'));
@@ -68,12 +76,12 @@ test('leitor de notas aceita apenas grant de projeto e o diretório no descritor
   });
   try {
     const first = invoke(JSON.stringify({grant:scope, operation:'snapshot', page_size:1}));
-    assert.equal(first.status, 0); assert.equal(first.stderr.length, 0);
+    assert.equal(first.status, 0); assertNotesStderr(first);
     const page = JSON.parse(first.stdout); assert.ok(page.next_cursor);
     const second = invoke(JSON.stringify({grant:scope, operation:'snapshot', cursor:page.next_cursor}));
-    assert.equal(second.status, 0); assert.equal(JSON.parse(second.stdout).snapshot_id, page.snapshot_id);
+    assert.equal(second.status, 0); assertNotesStderr(second); assert.equal(JSON.parse(second.stdout).snapshot_id, page.snapshot_id);
     const events = invoke(JSON.stringify({grant:scope, operation:'eventsSince', after_seq:0}));
-    assert.equal(events.status, 0); assert.equal(JSON.parse(events.stdout).length, 2);
+    assert.equal(events.status, 0); assertNotesStderr(events); assert.equal(JSON.parse(events.stdout).length, 2);
     for (const [input, cwd] of [
       [JSON.stringify({grant:scope, operation:'snapshot', page_size:2}), root],
       [JSON.stringify({grant:{...scope, thread_id:'44444444-4444-4444-8444-444444444444'}, operation:'snapshot', page_size:1}), root],
