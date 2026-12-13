@@ -158,6 +158,16 @@ async function executeProof(workDir, deadline, seed) {
   assert.deepEqual(await readFile(receiptPath, 'utf8'), receipts);
   assert.deepEqual(await readFile(sessionPath, 'utf8'), record);
 
+  // A lost ACK permits an identical retry. A different payload for the
+  // same key must reject the whole batch in another process before intent.
+  const conflictingBatch = batch('a', 'different content');
+  conflictingBatch.events.unshift(...batch('a', 'uncommitted', secondary, 'first-item').events);
+  assert.equal((await call('a', 'captureScoped', conflictingBatch)).code, 'ERR_CONFLICT');
+  assert.deepEqual(await readFile(receiptPath, 'utf8'), receipts);
+  assert.deepEqual(await readFile(sessionPath, 'utf8'), record);
+  assert.deepEqual(await readdir(path.join(folder, 'captures')), [path.basename(sessionPath)]);
+  assert.ok(!(await readdir(folder)).includes('.capture-intent.json'));
+
   await result('a', 'captureScoped', batch('a', 'postgres fixture-secondary', secondary, 'secondary-01'));
   await result('b', 'captureScoped', batch('b', 'postgres migration fixture-b'));
   await result('otherEnvironment', 'captureScoped', batch('otherEnvironment', 'postgres migration fixture-other-environment'));
@@ -284,7 +294,7 @@ async function executeProof(workDir, deadline, seed) {
       '01-02':{ ack_lost:true, separate_processes:true, persisted_messages:1, accepted_keys_stable:true },
       '01-03':{ mapped:true, cas_conflicts:1 }, '01-04':{ traversal_denied:true, symlink_denied:true, historical_only:true },
       '01-05':{ pages:pages.length, as_of_seq:first.as_of_seq, events_applied:applied } },
-    additional:{ interrupted_intent_preserved:true, portable_export_redacted:true },
+    additional:{ ingest_collision_rejected:true, interrupted_intent_preserved:true, portable_export_redacted:true },
     missing:['kernel_authorization_and_association', 'production_recall_lease', 'authorized_recovery', 'export_approval',
       'product_client_replay', 'pinned_e2_and_swift_parity'] };
 }

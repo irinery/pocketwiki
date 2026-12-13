@@ -43,3 +43,16 @@ export function validateDiagnosticsObservations(input, kernelSHA) {
     throw new Error('observações privadas de diagnóstico inválidas');
   }
 }
+
+// The host emits one compact JSON object followed by LF. Check the bytes
+// before validation so duplicate members cannot disappear during parsing.
+export function decodeDiagnosticsProof(bytes) {
+  try {
+    if (!Buffer.isBuffer(bytes) || !bytes.length || bytes.length > 16_384) throw new Error();
+    const value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    if (!bytes.equals(Buffer.from(JSON.stringify(value) + '\n'))) throw new Error();
+    return value;
+  } catch {
+    throw new Error('observações privadas de diagnóstico inválidas');
+  }
+}

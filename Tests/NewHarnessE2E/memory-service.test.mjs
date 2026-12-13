@@ -14,7 +14,7 @@ test('SERVICE-0013 exercises the real memory service across process boundaries a
       '01-02':{ ack_lost:true, separate_processes:true, persisted_messages:1, accepted_keys_stable:true },
       '01-03':{ mapped:true, cas_conflicts:1 }, '01-04':{ traversal_denied:true, symlink_denied:true, historical_only:true },
       '01-05':{ pages:3, as_of_seq:3, events_applied:1 } },
-    additional:{ interrupted_intent_preserved:true, portable_export_redacted:true },
+    additional:{ ingest_collision_rejected:true, interrupted_intent_preserved:true, portable_export_redacted:true },
     missing:['kernel_authorization_and_association', 'production_recall_lease', 'authorized_recovery', 'export_approval',
       'product_client_replay', 'pinned_e2_and_swift_parity'] });
 });

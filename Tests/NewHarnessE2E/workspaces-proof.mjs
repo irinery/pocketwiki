@@ -44,3 +44,22 @@ export function parseWorkspaceOwnerProof({ status, stdout } = {}) {
   if (JSON.stringify(parsed) !== frame[1]) throw new Error('noncanonical workspace owner observation');
   return validateWorkspaceOwnerObservation(parsed);
 }
+
+const binding = Object.freeze({
+  type: 'workspace-binding', version: 1, revision: 6, settings_revision: 3, events: 7,
+  inherited: true, foreign_denied: true, publication_denied: true, regrant_denied: true
+});
+
+// The binding proof uses a second, fresh ledger and its own revision sequence.
+// Require the exact sanitized frame. Duplicate keys and additional fields fail.
+export function parseWorkspaceProof(result) {
+  const owner = parseWorkspaceOwnerProof(result);
+  const lines = result.stdout.split(/\r?\n/);
+  const frames = lines.filter(line => line.includes('BINDING_PROOF'));
+  const passed = lines.filter(line => /^--- PASS: TestWorkspaceBindingOwnerProof \(\d+(?:\.\d+)?s\)$/.test(line));
+  const match = /^\s+workspace_binding_owner_proof_test\.go:\d+: BINDING_PROOF (\{[^\r\n]*\})$/.exec(frames[0] || '');
+  if (frames.length !== 1 || passed.length !== 1 || match?.[1] !== JSON.stringify(binding)) {
+    throw new Error('missing or invalid workspace binding proof');
+  }
+  return { ...owner, provider_binding: binding };
+}

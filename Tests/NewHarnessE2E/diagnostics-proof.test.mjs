@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { inspect } from 'node:util';
 import { DEFAULT_FIXTURE_SEED, fixtureUUID } from '../Harness/runtime/fixture-identities.mjs';
-import { validateDiagnosticsObservations } from './diagnostics-proof.mjs';
+import { decodeDiagnosticsProof, validateDiagnosticsObservations } from './diagnostics-proof.mjs';
 
 const kernelSHA = 'a'.repeat(40);
 const fixtureID = label => fixtureUUID(DEFAULT_FIXTURE_SEED, `diagnostics-proof-${label}`);
@@ -117,4 +117,15 @@ test('erros não ecoam dados rejeitados nem a exceção de origem', () => {
       return true;
     });
   }
+});
+
+test('recusa chaves duplicadas, bytes extras e UTF-8 inválido sem ecoar a entrada', () => {
+  const input = fixture();
+  const raw = JSON.stringify(input) + '\n';
+  assert.deepEqual(decodeDiagnosticsProof(Buffer.from(raw)), input);
+  for (const bytes of [
+    Buffer.from(raw.replace('{', '{"export_bytes":"segredo",')), Buffer.from(raw + '{}'),
+    Buffer.from(raw.replace('401', '401.0')), Buffer.from('\uFEFF' + raw),
+    Buffer.from([0xff]), Buffer.alloc(16_385)
+  ]) assert.throws(() => decodeDiagnosticsProof(bytes), { message: rejection });
 });

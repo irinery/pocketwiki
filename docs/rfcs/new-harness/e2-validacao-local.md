@@ -250,8 +250,8 @@ Para repetir uma integração, acrescente `--only-service SERVICE-0007` ao coman
 | Serviço | O que a prova observa | Pendência principal |
 | --- | --- | --- |
 | 0003 | MiddlewareAuth em processo separado, LM Studio de loopback, troca de conta, recusas antes de spawn, snapshot e SSE em JS e Swift | CLI de agente autorizado e host instalado |
-| 0006 | Decisão privada, escrita única em pipe, perda do callback em outro processo e replay global com autorização | Cliente R1, apresentação de perguntas e evidência por caso da matriz |
-| 0007 | Owner Unix, ledger reaberto, três diretórios vinculados a descritores e duas leases lógicas, paginação e replay | Proteção durante I/O, binding e reconciliação de worktrees Git |
+| 0006 | Decisão privada, pergunta completa e resposta vinculada ao nó, escrita única em pipe, perda do callback e replay global | Cliente R1, entrega ao consumidor vivo e evidência por caso da matriz |
+| 0007 | Owner Unix, ledger reaberto, três diretórios vinculados a descritores e duas leases lógicas, paginação, replay e binding autorizado | Proteção durante I/O, reconciliação de worktrees Git e cliente R1 |
 | 0013 | Captura com perda de confirmação, journal interrompido, CAS, replay e leitura por descritor sob grants de thread e projeto | Autoridade de captura, proteção da árvore em produção, recuperação e aprovação de exportação |
 | 0016 | Host privado, falha isolada da ponte, prévia e bytes aprovados, truncamento, revogação e replay | Exportação de logs negociada e cliente público |
 
@@ -273,3 +273,16 @@ Em 0013, `kernel_project_read` exige a passagem de cada subteste de `TestInherit
 
 
 A observação `bound_descriptor` de 0013 exige a execução adicional de `TestDescriptorBoundProjectRecall`. O Kernel retém um descritor somente leitura e seleciona o worker configurado no provisionamento. A prova troca dois projetos autorizados, recusa o callback legado e revoga e refaz a associação ao mesmo projeto enquanto o worker prepara o resultado. A mudança de geração impede a entrega antiga. Também são obrigatórios os testes de instalação parcial, de descritor sem permissão de leitura e do limite de bytes com `io.Copy`. A produção ainda precisa garantir a origem da árvore e impedir escritas e trocas de montagem durante a leitura.
+
+
+### Perguntas e configurações com provider no host privado
+
+Em 0006, o snapshot global preserva a pergunta literal, as opções, a identidade, a revisão e o hash. O host exige o produtor original e uma credencial de decisão com escopo `approve` na mesma thread. O teste registra texto e opção no nó correto, recupera o receipt após fechar o handle e confirma que a resposta não gera aprovação nem efeito. Isso ainda não comprova entrega ao consumidor vivo nem renderização na UI.
+
+Em 0007, uma segunda base isolada recebe uma seleção por adaptador offline e escritor real do provider. O owner Unix usa esse binding nas configurações do ambiente e do projeto. O reset herda o ambiente. Um override completo sem binding elimina o valor anterior. O teste distingue revisão 6 do ledger, revisão 3 de configurações e sequência 7 de eventos. Revogar entre a resolução de uma duplicata e a publicação bloqueia a resposta. Uma nova concessão não reativa a seleção antiga em receipts, páginas congeladas, leases ou replay. A prova exige também os testes de disputa de CAS, escopo, schema antigo e plano de consulta SQLite. A divergência de limite de `base_branch` continua aberta.
+
+### Reenvio de memória e origem dos artefatos
+
+Na captura v2 de 0013, uma chave de ingestão só identifica um reenvio quando sessão, tipo de evento, texto e metadados de provider e modelo coincidem. Campos ausentes equivalem a valores nulos persistidos. O horário e a sequência ficam a cargo do store. A checagem ocorre sob o lock de escrita antes de persistir a intenção do lote. O teste entre processos perde a confirmação, repete o conteúdo e então envia um lote cujo último item conflita. A sessão, a sequência e o receipt precisam ficar intactos. Execute `sh Tests/Harness/memory/run-swift-tests.sh` no macOS para validar a interoperabilidade. A v1 mantém o comportamento anterior. Metadados Unicode truncados por versões antigas podem divergir do reenvio completo e exigir reconciliação.
+
+Nos probes integrados de 0003 e 0016, os metadados VCS do MiddlewareAuth precisam apontar para o SHA fixado e uma árvore limpa. No Darwin arm64, os dois também exigem o SHA-256 previsto do executável antes de chamar o host de teste. O arquivo privado de diagnóstico precisa coincidir byte a byte com um único JSON compacto seguido de LF. Chaves duplicadas, dados anexados e UTF-8 inválido são recusados sem reproduzir o conteúdo no erro. A extensão de logs permanece pendente.

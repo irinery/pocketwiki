@@ -12,7 +12,7 @@ import { isolatedEnvironment } from './isolated-environment.mjs';
 import { runWithinDeadline } from './deadline-sync.mjs';
 import { verifyGoTests, verifyProviderClients } from './probe-go.mjs';
 import { parsePermissionsProof, parseDecisionProof, parseEffectProof, parseGlobalPermissionProof } from './permissions-proof.mjs';
-import { parseWorkspaceOwnerProof } from './workspaces-proof.mjs';
+import { parseWorkspaceProof } from './workspaces-proof.mjs';
 import { prepareRecallSources, recallCases, descriptorCases, requiredRecallTests } from './kernel-recall-proof.mjs';
 import { runMemoryServiceProof } from './memory-service.mjs';
 import { observeDiagnostics } from './diagnostics-probe.mjs';
@@ -53,6 +53,8 @@ async function probe(scenario, home, identity, kernelRoot, authRoot) {
     const result = await tests({
       'internal/harnesspermissions': ['TestServicePermissionsHostCandidateIntegration', 'TestPermissionsDecisionLedgerCandidate',
         'TestPermissionsDecisionReplayRejectsCorruptResult', 'TestDecisionReceiptAfterRestart',
+        'TestQuestionPresentationCandidate', 'TestQuestionAnswerCandidate',
+        ...['unknown_option', 'changed_hash', 'approve_question', 'wrong_credential'].map(name => 'TestQuestionAnswerCandidate/' + name),
         'TestLiteralPolicy', 'TestLiteralEffectIntegration', 'TestEffectSettlementFailure', 'TestLostPermissionProcess', 'TestGlobalPermissionSnapshotReplay',
         'TestEffectLifecycleTamperRollbackConcurrencyRestart',
         ...['tampered_receipt', 'accept_rollback', 'concurrent', 'expired_before_claim', 'terminal_cannot_regress_or_replace',
@@ -66,17 +68,22 @@ async function probe(scenario, home, identity, kernelRoot, authRoot) {
     }, { NH_PERMISSIONS_PROOF: '1' });
     return { observations: { local_snapshot: parsePermissionsProof(result), decision: parseDecisionProof(result),
       effect: parseEffectProof(result), global_snapshot: parseGlobalPermissionProof(result),
+      question: { complete_snapshot: true, answer_bound_to_node: true, no_execution_grant: true, receipt_after_close: true },
       lost_callback_after_process_exit: true, recovered_after_reopen: true, principal_isolation: true },
-      missing: ['public_r1_client', 'question_presentation', 'service_case_evidence'] };
+      missing: ['public_r1_client', 'live_question_delivery', 'service_case_evidence'] };
   }
   if (scenario === 'SERVICE-0007') {
-    step = 'diretórios autorizados, owner Unix e reabertura do ledger';
+    step = 'diretórios autorizados, binding de provider e reabertura do ledger';
     const result = await tests({
-      'harness/datastore': ['TestWorkspaceServiceOwnerProof'],
-      'harness/workspaces': ['TestPhysicalRootCandidate']
+      'harness/datastore': ['TestWorkspaceServiceOwnerProof', 'TestWorkspaceBindingOwnerProof'],
+      'harness/workspaces': ['TestPhysicalRootCandidate', 'TestSettingsBindingCandidate',
+        'TestSettingsLedgerBindingAuthorityAndConcurrentCAS', 'TestProjectPrepareBindingAuthorityAcrossReaders',
+        ...['revocation_blocks_active_settings_before_new_lease', 'reset_keeps_historical_boundary_while_authorized',
+          'regrant_cannot_revive_frozen_binding'].map(name => 'TestProjectPrepareBindingAuthorityAcrossReaders/' + name)],
+      'harness/providers': ['TestProviderReplayLookupUsesIndex']
     }, { NH_WORKSPACES_PROOF: '1' });
-    return { observations: parseWorkspaceOwnerProof(result),
-      missing: ['filesystem_exclusion_during_io', 'provider_binding', 'git_worktree_recovery', 'public_r1_client'] };
+    return { observations: parseWorkspaceProof(result),
+      missing: ['filesystem_exclusion_during_io', 'git_worktree_recovery', 'public_r1_client'] };
   }
   step = 'build offline do MiddlewareAuth';
   const auth = await exportGitSnapshot(authRoot, identity.middlewareauth_sha, path.join(home, 'auth'), deadline);
@@ -89,9 +96,17 @@ async function probe(scenario, home, identity, kernelRoot, authRoot) {
       infoFile.size < 1 || infoFile.size > 32 * 1024 * 1024) throw new Error();
   await chmod(binary, 0o500);
   await chmod(binDir, 0o500);
+  step = 'proveniência do MiddlewareAuth';
+  const info = await go(auth, ['version', '-m', binary]);
+  const metadata = info.stdout?.split('\n').map(line => line.trim());
+  if (info.status !== 0 || !metadata.includes('build\tvcs.revision=' + identity.middlewareauth_sha) ||
+      !metadata.includes('build\tvcs.modified=false')) throw new Error();
+  step = 'pin do binário darwin/arm64';
+  const localDigest = createHash('sha256').update(await readFile(binary)).digest('hex');
+  if (scenario === 'SERVICE-0003' || (process.platform === 'darwin' && process.arch === 'arm64')) {
+    if (localDigest !== binaryDigest) throw new Error();
+  }
   if (scenario === 'SERVICE-0003') {
-    step = 'pin do binário darwin/arm64';
-    if (createHash('sha256').update(await readFile(binary)).digest('hex') !== binaryDigest) throw new Error();
     step = 'clientes JS e Swift, política de conta e troca de provider';
     const wiki = await exportGitSnapshot(root, identity.pocketwiki_sha, path.join(home, 'wiki'), deadline);
     const session = 'TestProviderSessionWithMiddlewareProcess';
@@ -107,11 +122,6 @@ async function probe(scenario, home, identity, kernelRoot, authRoot) {
       missing: ['production_cli_agent', 'installed_listener', 'production_auth_rotation', 'restart_recovery'] };
   }
   if (scenario !== 'SERVICE-0016') throw new Error();
-  step = 'proveniência do MiddlewareAuth';
-  const info = await go(auth, ['version', '-m', binary]);
-  const metadata = info.stdout?.split('\n').map(line => line.trim());
-  if (info.status !== 0 || !metadata.includes('build\tvcs.revision=' + identity.middlewareauth_sha) ||
-      !metadata.includes('build\tvcs.modified=false')) throw new Error();
   step = 'limite em bytes, recusa, expiração e retomada da exportação';
   await tests({
     'harness/diagnostics/testhost': ['TestHealthPreviewUsesRuntimeStoreAndFailsClosed', 'TestHealthPreviewTruncatesAtJSONByteLimit'],
@@ -121,7 +131,7 @@ async function probe(scenario, home, identity, kernelRoot, authRoot) {
   step = 'host privado, exportação aprovada e replay de diagnóstico';
   const observations = await observeDiagnostics({ home, binary, identity, runHost: env =>
     tests({ 'internal/harnessauth': ['TestHealthHostWithPrivateMiddleware'] }, env, ['-tags', 'nhmiddlewareproduction']) });
-  return { observations: { ...observations, guarded_export: true, byte_limit: true },
+  return { observations: { ...observations, binary_sha256: localDigest, guarded_export: true, byte_limit: true },
     missing: ['negotiated_log_export', 'public_r1_client', 'production_provisioning'] };
 }
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseWorkspaceOwnerProof } from './workspaces-proof.mjs';
+import { parseWorkspaceOwnerProof, parseWorkspaceProof } from './workspaces-proof.mjs';
 
 const observation = {
   applied_events: 1, foreign_scope_denied: true, logical_lease_count: 2, overlap_denied: true,
@@ -29,4 +29,24 @@ test('rejects skipped, failed, duplicate, malformed and overclaiming workspace e
     { status: 0, stdout: `${line({ ...observation, service_0007: true })}\n${passed}` },
     { status: 0, stdout: `${line(observation).slice(0, -1)}\n${passed}` }
   ]) assert.throws(() => parseWorkspaceOwnerProof(output));
+});
+
+test('requires a separate successful proof of grant checks through publication and replay', () => {
+  const binding = {
+    type: 'workspace-binding', version: 1, revision: 6, settings_revision: 3, events: 7,
+    inherited: true, foreign_denied: true, publication_denied: true, regrant_denied: true
+  };
+  const owner = [line(observation), passed].join('\n');
+  const marker = '    workspace_binding_owner_proof_test.go:300: BINDING_PROOF ' + JSON.stringify(binding);
+  const pass = '--- PASS: TestWorkspaceBindingOwnerProof (0.55s)';
+  const parse = (...lines) => parseWorkspaceProof({ status: 0, stdout: lines.join('\n') });
+  assert.deepEqual(parse(owner, marker, pass), { ...observation, provider_binding: binding });
+  for (const lines of [[owner], [marker, pass], [owner, marker], [owner, pass], [owner, marker, marker, pass],
+    [owner, marker, pass, pass], [owner, marker, pass.replace('PASS', 'SKIP')]]) assert.throws(() => parse(...lines));
+  for (const changed of [marker.replace('binding_owner', 'service_owner'), marker.replace('{', '{"events":7,'),
+    marker.replace('{', '{"secret":"private",'), marker.replace('"revision":6', '"revision":3'),
+    ...['inherited', 'foreign_denied', 'publication_denied', 'regrant_denied'].map(field =>
+      marker.replace('"' + field + '":true', '"' + field + '":false'))]) {
+    assert.throws(() => parse(owner, changed, pass));
+  }
 });

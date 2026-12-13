@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { DEFAULT_FIXTURE_SEED as seed, fixtureUUID } from '../Harness/runtime/fixture-identities.mjs';
 import { runWithinDeadline } from './deadline-sync.mjs';
 import { readDependencyPins } from './dependency-pins.mjs';
-import { validateDiagnosticsObservations } from './diagnostics-proof.mjs';
+import { decodeDiagnosticsProof, validateDiagnosticsObservations } from './diagnostics-proof.mjs';
 import { assertPinnedDependencies, assertSameIdentity, targetIdentity } from './gate-aggregator.mjs';
 import { exportGitSnapshot } from './git-snapshot.mjs';
 import { isolatedEnvironment } from './isolated-environment.mjs';
@@ -27,7 +27,7 @@ async function readProof(file) {
         (info.mode & 0o777) !== 0o600 || info.size < 1 || info.size > 16_384) throw new Error();
     const buffer = Buffer.alloc(info.size + 1);
     if ((await handle.read(buffer)).bytesRead !== info.size) throw new Error();
-    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, info.size)));
+    return decodeDiagnosticsProof(buffer.subarray(0, info.size));
   } finally { await handle.close(); }
 }
 
