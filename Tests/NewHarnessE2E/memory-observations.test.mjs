@@ -148,3 +148,26 @@ test('prova integrada vincula escopo, casos completos, prazo e nonce ao build ho
   assert.throws(() => memoryArtifact(report, nonce, 1000, fixture(false)));
   assert.throws(() => verify(Buffer.from(JSON.stringify({version:2,status:'partial',observations:fixture(true)}))));
 });
+
+test('agregador exige o arquivo de memória verificado mesmo com linha passed e SHA recalculado', async () => {
+  const {memoryArtifact} = await import('./memory-proof.mjs');
+  const {aggregateReportFiles} = await import('./gate-aggregator.mjs');
+  const target = { pocketwiki_sha:'a'.repeat(40), pocketkernel_sha:'b'.repeat(40), middlewareauth_sha:'c'.repeat(40),
+    fixture_sha256:'d'.repeat(64), matrix_sha256:'e'.repeat(64), schema_sha256:'f'.repeat(64) };
+  const dir = await mkdtemp(join(tmpdir(), 'nh-memory-gate-'));
+  const nonce = '2'.repeat(32);
+  const verify = async (name, bytes) => {
+    const file = join(dir, name + '.json');
+    const row = {id:'SERVICE-0013', surface:'service', status:'passed', artifact_paths:[name],
+      memory_nonce:nonce, memory_proof_path:name, memory_proof_sha256:createHash('sha256').update(bytes).digest('hex')};
+    await writeFile(join(dir,name), bytes, {mode:0o600, flag:'wx'});
+    await writeFile(file, JSON.stringify({...target,version:'0.2.0',stage:'E2',seed:20261102,
+      auth_mode:'host_local',exit_code:0,cases:[row]}), {mode:0o600, flag:'wx'});
+    return aggregateReportFiles('E2', [file], target);
+  };
+  const valid = memoryArtifact(target, nonce, 50000, fixture(true));
+  await assert.rejects(verify('valid', valid), /missing required scenario/);
+  const changed = Buffer.from(valid.toString().replace('"personal_note":false','"personal_note":true'));
+  await assert.rejects(verify('changed', changed), /invalid SERVICE-0013 artifact/);
+  await assert.rejects(verify('partial',Buffer.from('{"status":"partial"}')), /invalid SERVICE-0013 artifact/);
+});
