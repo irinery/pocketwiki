@@ -1,4 +1,5 @@
 import { isDeepStrictEqual as same } from 'node:util';
+import { proposedPreview } from '../Harness/diagnostics/structured-log-proposal.mjs';
 import { DiagnosticsProjection } from '../../src/harness/diagnostics/projection.mjs';
 import { previewBytes, previewSHA256 } from '../../src/harness/diagnostics/service.mjs';
 
@@ -38,6 +39,11 @@ export function validateDiagnosticsObservations(input, kernelSHA) {
     client.applyBatch(batch, scope);
     const replay = client.read(scope);
     if (!same(replay, { revision: 1, seq: 3, components: [bridge, degraded] })) throw new Error();
+    // Exercise the proposal offline against the committed ledger event. It is
+    // deliberately separate from the v1 export, receipt and published evidence.
+    const candidate = proposedPreview({ ...preview, components: replay.components }, batch.events, environment_id, 1024);
+    if (candidate.truncated || !same(candidate.report.logs, [degraded]) ||
+        candidate.size !== previewBytes(candidate.report).length) throw new Error();
     return { ...observed, pages: pages.length, replay };
   } catch {
     throw new Error('observações privadas de diagnóstico inválidas');
