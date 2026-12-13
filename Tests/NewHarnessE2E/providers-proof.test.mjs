@@ -20,7 +20,7 @@ const live = {
   restart:{ owner_restarted:true, lost_ack:true, duplicates:2, receipts:1, bindings:1, provider_events:2,
     replay_adapter_calls:0, same_result:true, old_bearer_denied:true, foreign_result_denied:true },
   http_failures:[503,409,422], account_switch:true, rejected_before_spawn:true, darwin_sealed_exec_denied:true,
-  upstream:'lmstudio_loopback_fixture'
+  middleware_transport:'managed_unix', upstream:'lmstudio_loopback_fixture'
 };
 const nonce = 'b'.repeat(32);
 const report = { ...identity, auth_mode:'host_local', seed:20261102 };
@@ -42,6 +42,8 @@ test('providers require hosted macOS/Linux agents and current owner/client execu
     p => p.observations.live.restart.receipts++,
     p => p.observations.live.restart.replay_adapter_calls++,
     p => p.observations.live.clients.pop(),
+    p => p.observations.live.middleware_transport = 'loopback',
+    p => { delete p.observations.live.middleware_transport; },
     p => p.observations.live.http_failures.pop(),
     p => p.observations.cases['01-05'].pop(),
     p => p.observations.extra = 'unexpected',

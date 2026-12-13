@@ -177,7 +177,7 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
           'ERR_UNAVAILABLE4', 'ERR_CATALOG_STALE5', 'ERR_UNSUPPORTED6'].map(name => failures + '/' + name)],
       'harness/providers/sealedexec': ['TestOtherPlatformsFailClosed'],
       'internal/harnessprovider/testrig': ['TestMiddlewareProcessThroughHTTPHost'],
-      'harness/providers': ['TestMiddlewareProcessInferenceAndAccountSwitch', 'TestRejectedSelectionsSpawnNoCodexProcess',
+      'harness/providers': ['TestManagedMiddlewareRigGuards', 'TestMiddlewareProcessInferenceAndAccountSwitch', 'TestRejectedSelectionsSpawnNoCodexProcess',
         'TestInvalidAndForeignSelectionsStopBeforeCatalogOrProcess', 'TestHostPolicyUsesRealVerifierAndExplicitAccountGrant']
     }, { PK_WIKI_DIR: wiki, NH_MIDDLEWARE_BINARY: binary, NH_MIDDLEWARE_BINARY_SHA256: binaryDigest,
       NH_MIDDLEWARE_SOURCE_SHA: identity.middlewareauth_sha }, ['-tags', 'nhmiddleware']);
@@ -186,7 +186,8 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
     step = 'replay de provider após reinício';
     return { observations: { clients, binary_sha256: binaryDigest,
       restart: verifyLostAck(result.stdout), http_failures: [503, 409, 422],
-      account_switch: true, rejected_before_spawn: true, darwin_sealed_exec_denied: true, upstream: 'lmstudio_loopback_fixture' },
+      account_switch: true, rejected_before_spawn: true, darwin_sealed_exec_denied: true,
+      middleware_transport:'managed_unix', upstream:'lmstudio_loopback_fixture' },
       missing: ['production_cli_agent', 'installed_listener', 'production_auth_rotation', 'hosted_agent_evidence'] };
   }
   if (scenario !== 'SERVICE-0016') throw new Error();

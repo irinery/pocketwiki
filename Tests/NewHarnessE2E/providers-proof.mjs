@@ -19,7 +19,7 @@ const expected = {
   restart:{ owner_restarted:true, lost_ack:true, duplicates:2, receipts:1, bindings:1, provider_events:2,
     replay_adapter_calls:0, same_result:true, old_bearer_denied:true, foreign_result_denied:true },
   http_failures:[503,409,422], account_switch:true, rejected_before_spawn:true, darwin_sealed_exec_denied:true,
-  upstream:'lmstudio_loopback_fixture'
+  middleware_transport:'managed_unix', upstream:'lmstudio_loopback_fixture'
 };
 
 // The platform-specific fixture digests and job IDs are pinned alongside the

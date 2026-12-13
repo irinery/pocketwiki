@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { readFile, realpath, writeFile } from 'node:fs/promises';
+import { realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { aggregateReportFiles, readVerifiedServiceProof } from './gate-aggregator.mjs';
+import { aggregateWithJUnit, readVerifiedServiceProof } from './gate-aggregator.mjs';
 import matrix from '../../docs/rfcs/new-harness/matriz-verificacao.json' with { type: 'json' };
 import { DEFAULT_FIXTURE_SEED } from '../Harness/runtime/fixture-identities.mjs';
 
@@ -20,32 +20,26 @@ async function digestEvidence(file) {
   return {bytes, sha256:hash.digest('hex')};
 }
 
-// Only release exact JUnit generated for the approved matrix. Never copy
-// arbitrary XML, paths, host logs, browser traces or event payloads into CI logs.
-export function verifiedJUnit(bytes, rows) {
-  if (!rows.length || rows.some(r => r.status !== 'passed' || !expected.includes(r.key))) throw new Error('invalid E2 rows');
-  const surface = rows[0].key.split('/')[1];
-  const xml = '<?xml version="1.0" encoding="UTF-8"?>\n' +
-    '<testsuite name="NH-TEST E2/' + surface + '" tests="' + rows.length + '" failures="0" errors="0" skipped="0">\n' +
-    rows.map(({key}) => {
-      const [id, actual] = key.split('/');
-      if (actual !== surface) throw new Error('mixed E2 surfaces');
-      return '  <testcase classname="NH-TEST.' + surface + '" name="' + id + '"></testcase>';
-    }).join('\n') + '\n</testsuite>\n';
-  if (!bytes.equals(Buffer.from(xml))) throw new Error('unexpected E2 JUnit');
-  return xml;
+// Only public rig filenames can appear in the portable copy of gate.json.
+// A new or unexpected name stays on the producing runner.
+export function reviewPath(relative) {
+  const [dir, ...parts] = relative.split('/');
+  if (!/^e2-(?:macos|web|contract-00|service-00(?:02|03|05|06|07|13|16))$/.test(dir)) return false;
+  if (parts.length === 1 && parts[0] === dir + '.junit.xml') return true;
+  const file = parts.join('/');
+  return /^(?:contract-0[1-9]\.log|service-0002(?:\.log|-receipts-events\.json)|(?:providers|composer|permissions|workspaces|memory|diagnostics)-service\.json)$/.test(file) ||
+    /^(?:legacy-(?:web|macos)\.log|legacy-macos\.xcresult\.summary\.json|ui-0002-(?:web|macos)\.log)$/.test(file) ||
+    /^(?:ui-0002-web\/legacy-web\/)?legacy-web(?:\.png|-runtime-fallback\.png|-trace\.zip|-evidence\.json|-process\.log)$/.test(file) ||
+    /^ui-0002-(?:web|macos)\/(?:identity\.json|result\.json|replay-proof\.json|host\.log|legacy-macos\.(?:summary\.json|runtime-proof\.json|runtime-fallback\.png)|runtime-(?:connect|accepted|replay|legacy|incompatible)(?:\.png|-before-release\.png|-trace\.zip|\.summary\.json))$/.test(file);
 }
 
 export async function recordE2Review(reports, target, destination) {
-  const gate = await aggregateReportFiles('E2', reports, target);
+  const {gate, junit} = await aggregateWithJUnit('E2', reports, target);
   if (!gate.gate_passed || gate.seed !== DEFAULT_FIXTURE_SEED || gate.auth_mode !== 'host_local' ||
       gate.cases.length !== 12 || !expected.every(key => gate.cases.some(row => row.key === key))) {
     throw new Error('incomplete E2 review');
   }
-  const bytes = Buffer.from(JSON.stringify(gate, null, 2) + '\n');
-  await writeFile(destination, bytes, {flag:'wx',mode:0o600});
-  if (!(await readFile(destination)).equals(bytes)) throw new Error('E2 gate file mismatch');
-  const junit = {}, files = {};
+  const files = {};
   const shards = new Map();
   for (const file of reports) {
     const name = path.basename(file, '.json');
@@ -53,16 +47,7 @@ export async function recordE2Review(reports, target, destination) {
     shards.set(name, await realpath(path.dirname(file)));
   }
   // The same-host workflow uses one service per shard plus both UI shards.
-  for (const [name, root] of shards) {
-    const rows = gate.cases.filter(({key}) => {
-      const [id, surface] = key.split('/');
-      return name === 'e2-' + (surface === 'service' ? id.toLowerCase() : surface);
-    });
-    const relative = name + '/' + name + '.junit.xml';
-    if (!rows.length || !rows.every(r => r.artifact_paths.includes(relative))) throw new Error('missing E2 JUnit');
-    junit[name] = verifiedJUnit(await readVerifiedServiceProof(path.join(root, relative)), rows);
-  }
-  if (shards.size !== 10) throw new Error('incomplete E2 shards');
+  if (shards.size !== 10 || !shards.has('e2-macos') || !shards.has('e2-web')) throw new Error('incomplete E2 shards');
   for (const [key, name, base] of [
     ['LEGACY-00/web','e2-web','legacy-web-trace.zip'],
     ['SERVICE-0002/service','e2-service-0002','service-0002-receipts-events.json'],
@@ -72,7 +57,11 @@ export async function recordE2Review(reports, target, destination) {
     if (!gate.cases.find(r => r.key === key).artifact_paths.includes(relative)) throw new Error('missing E2 evidence');
     files[base] = await digestEvidence(path.join(shards.get(name), relative));
   }
+  const portable = gate.cases.every(row => row.artifact_paths.every(reviewPath));
+  const bytes = Buffer.from(JSON.stringify(gate, null, 2) + '\n');
+  await writeFile(destination, bytes, {flag:'wx',mode:0o600});
+  if (!(await readVerifiedServiceProof(await realpath(destination), {requirePrivate:true})).equals(bytes)) throw new Error('E2 gate file mismatch');
   const {cases, ...header} = gate;
-  return {gate:{...header, cases:cases.map(({key,status}) => ({key,status}))},
+  return {gate:portable ? gate : {...header, cases:cases.map(({key,status}) => ({key,status}))},
     gate_sha256:sha256(bytes), files, junit};
 }

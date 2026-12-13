@@ -66,7 +66,7 @@ test('diagnóstico regular exige o mesmo isolamento da coleta parcial', () => {
 });
 
 test('resumo do E2 publica apenas JUnit exato dos casos aprovados', async () => {
-  const { verifiedJUnit } = await import('./e2-review.mjs');
+  const { verifiedJUnit } = await import('./gate-aggregator.mjs');
   const rows = [{key:'SERVICE-0016/service', status:'passed'}];
   const xml = '<?xml version="1.0" encoding="UTF-8"?>\n' +
     '<testsuite name="NH-TEST E2/service" tests="1" failures="0" errors="0" skipped="0">\n' +
@@ -78,4 +78,12 @@ test('resumo do E2 publica apenas JUnit exato dos casos aprovados', async () => 
   }
   assert.throws(() => verifiedJUnit(Buffer.from(xml), [{...rows[0],status:'skipped'}]));
   assert.throws(() => verifiedJUnit(Buffer.from(xml), [{...rows[0],key:'SERVICE-0016/web'}]));
+});
+
+test('cópia do gate só inclui nomes públicos do rig', async () => {
+  const { reviewPath } = await import('./e2-review.mjs');
+  for (const name of ['e2-service-0016/diagnostics-service.json', 'e2-contract-00/contract-09.log',
+    'e2-web/ui-0002-web/runtime-replay-trace.zip', 'e2-macos/e2-macos.junit.xml']) assert.ok(reviewPath(name));
+  for (const name of ['e2-web/sentinela.log','e2-web/../legacy-web.log','e2-macos/host.log',
+    'e2-web/ui-0002-web/arquivo-privado.png','e2-web/legacy-web.log\n','/tmp/e2-web/legacy-web.png']) assert.ok(!reviewPath(name));
 });

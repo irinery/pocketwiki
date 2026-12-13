@@ -1,3 +1,4 @@
+import verificationMatrix from '../../docs/rfcs/new-harness/matriz-verificacao.json' with { type:'json' };
 import { validateDiagnosticsServiceArtifact } from './diagnostics-evidence.mjs';
 import { DEFAULT_FIXTURE_SEED } from '../Harness/runtime/fixture-identities.mjs';
 import { validateMemoryArtifact } from './memory-proof.mjs';
@@ -15,6 +16,7 @@ import { lstat, open, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+const expectedE2 = verificationMatrix.cases.filter(c => c.stage <= 2).flatMap(c => c.surfaces.map(s => c.id + '/' + s));
 const serviceVerifiers = new Map([
   ['SERVICE-0016', ['diagnostics_proof_path', validateDiagnosticsServiceArtifact]],
   ['SERVICE-0013', ['memory_proof_path', validateMemoryArtifact]],
@@ -53,10 +55,49 @@ async function readVerifiedReports(reportPaths, target) {
 }
 
 export async function aggregateReportFiles(stage, reportPaths, target) {
+  return (await aggregateWithJUnit(stage, reportPaths, target)).gate;
+}
+
+// Only release exact JUnit generated for the approved matrix. Never copy
+// arbitrary XML, paths, host logs, browser traces or event payloads into CI logs.
+export function verifiedJUnit(bytes, rows, combined = false) {
+  if (!rows.length || rows.some(r => r.status !== 'passed' || !expectedE2.includes(r.key))) throw new Error('invalid E2 rows');
+  const surface = combined ? 'all' : rows[0].key.split('/')[1];
+  const xml = '<?xml version="1.0" encoding="UTF-8"?>\n' +
+    '<testsuite name="NH-TEST E2/' + surface + '" tests="' + rows.length + '" failures="0" errors="0" skipped="0">\n' +
+    rows.map(({key}) => {
+      const [id, actual] = key.split('/');
+      if (!combined && actual !== surface) throw new Error('mixed E2 surfaces');
+      return '  <testcase classname="NH-TEST.' + actual + '" name="' + id + '"></testcase>';
+    }).join('\n') + '\n</testsuite>\n';
+  if (!bytes.equals(Buffer.from(xml))) throw new Error('unexpected E2 JUnit');
+  return xml;
+}
+
+export async function aggregateWithJUnit(stage, reportPaths, target) {
   const { reports, matrix, verified } = await readVerifiedReports(reportPaths, target);
   const result = aggregateVerified(stage, reports, matrix, verified);
   assertSameIdentity(target, result);
-  return result;
+  const junit = {};
+  if (stage === 'E2') {
+    for (const [i, report] of reports.entries()) {
+      const file = path.resolve(reportPaths[i]);
+      const name = path.basename(file, '.json');
+      const relative = name + '/' + name + '.junit.xml';
+      const rows = report.cases.map(({id,surface,status,artifact_paths}) => {
+        const idStem = surface === 'service' ? id.toLowerCase() : surface;
+        if (!['e2-all','e2-' + surface,'e2-' + idStem].includes(name) ||
+            !artifact_paths.includes(relative) || artifact_paths.filter(p => p.endsWith('.junit.xml')).length !== 1) {
+          throw new Error('invalid E2 JUnit binding');
+        }
+        return {key:id + '/' + surface, status};
+      });
+      if (Object.hasOwn(junit,name)) throw new Error('duplicate E2 shard');
+      const dir = await realpath(path.dirname(file));
+      junit[name] = verifiedJUnit(await readVerifiedServiceProof(path.join(dir,relative)), rows, name === 'e2-all');
+    }
+  }
+  return {gate:result, junit};
 }
 
 export function aggregateReports(stage, reports, matrix) {
