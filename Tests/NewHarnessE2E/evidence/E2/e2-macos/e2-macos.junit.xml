@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="NH-TEST E2/macos" tests="2" failures="0" errors="0" skipped="0">
+  <testcase classname="NH-TEST.macos" name="LEGACY-00"></testcase>
+  <testcase classname="NH-TEST.macos" name="UI-0002"></testcase>
+</testsuite>

@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="NH-TEST E2/service" tests="1" failures="0" errors="0" skipped="0">
+  <testcase classname="NH-TEST.service" name="SERVICE-0013"></testcase>
+</testsuite>

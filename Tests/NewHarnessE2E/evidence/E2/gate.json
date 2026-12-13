@@ -1,0 +1,154 @@
+{
+  "version": "0.2.0",
+  "stage": "E2",
+  "gate_passed": true,
+  "pocketwiki_sha": "b342c57b8a9eace88fc667d86217ed41644057c5",
+  "pocketkernel_sha": "4f9988398bc26c11751f40cac642b1919595af6e",
+  "middlewareauth_sha": "6cdd7a0d4196200e5f9b4f96c8c75f0212ceaab3",
+  "schema_sha256": "5e281498327b182844a79391f36ef9bb2fdf6b463755d6a1a7182fe2fb149cbc",
+  "fixture_sha256": "bb49650185e7073c3407b838aa866dcbc71317a0832f3bd93a49f284b23cd63a",
+  "matrix_sha256": "d0a1404c0dfae0bd330a21a0e95941dc76614aa6837dda01713a9635c368c95f",
+  "seed": 20261102,
+  "auth_mode": "host_local",
+  "cases": [
+    {
+      "key": "LEGACY-00/macos",
+      "status": "passed",
+      "artifact_paths": [
+        "e2-macos/legacy-macos.log",
+        "e2-macos/legacy-macos.xcresult.summary.json",
+        "e2-macos/e2-macos.junit.xml"
+      ]
+    },
+    {
+      "key": "UI-0002/macos",
+      "status": "passed",
+      "artifact_paths": [
+        "e2-macos/ui-0002-macos.log",
+        "e2-macos/ui-0002-macos/host.log",
+        "e2-macos/ui-0002-macos/identity.json",
+        "e2-macos/ui-0002-macos/legacy-macos.runtime-fallback.png",
+        "e2-macos/ui-0002-macos/legacy-macos.runtime-proof.json",
+        "e2-macos/ui-0002-macos/legacy-macos.summary.json",
+        "e2-macos/ui-0002-macos/replay-proof.json",
+        "e2-macos/ui-0002-macos/result.json",
+        "e2-macos/ui-0002-macos/runtime-accepted.png",
+        "e2-macos/ui-0002-macos/runtime-accepted.summary.json",
+        "e2-macos/ui-0002-macos/runtime-incompatible.png",
+        "e2-macos/ui-0002-macos/runtime-incompatible.summary.json",
+        "e2-macos/ui-0002-macos/runtime-replay.png",
+        "e2-macos/ui-0002-macos/runtime-replay.summary.json",
+        "e2-macos/e2-macos.junit.xml"
+      ]
+    },
+    {
+      "key": "CONTRACT-00/service",
+      "status": "passed",
+      "artifact_paths": [
+        "e2-contract-00/contract-01.log",
+        "e2-contract-00/contract-02.log",
+        "e2-contract-00/contract-03.log",
+        "e2-contract-00/contract-04.log",
+        "e2-contract-00/contract-05.log",
+        "e2-contract-00/contract-06.log",
+        "e2-contract-00/contract-07.log",
+        "e2-contract-00/contract-08.log",
+        "e2-contract-00/contract-09.log",
+        "e2-contract-00/e2-contract-00.junit.xml"
+      ]
+    },
+    {
+      "key": "SERVICE-0002/service",
+      "status": "passed",
+      "artifact_paths": [
+        "e2-service-0002/service-0002.log",
+        "e2-service-0002/service-0002-receipts-events.json",
+        "e2-service-0002/e2-service-0002.junit.xml"
+      ]
+    },
+    {
+      "key": "SERVICE-0003/service",
+      "status": "passed",
+      "artifact_paths": [
+        "e2-service-0003/providers-service.json",
+        "e2-service-0003/e2-service-0003.junit.xml"
+      ]
+    },
+    {
+      "key": "SERVICE-0005/service",
+      "status": "passed",
+      "artifact_paths": [
+        "e2-service-0005/composer-service.json",
+        "e2-service-0005/e2-service-0005.junit.xml"
+      ]
+    },
+    {
+      "key": "SERVICE-0006/service",
+      "status": "passed",
+      "artifact_paths": [
+        "e2-service-0006/permissions-service.json",
+        "e2-service-0006/e2-service-0006.junit.xml"
+      ]
+    },
+    {
+      "key": "SERVICE-0007/service",
+      "status": "passed",
+      "artifact_paths": [
+        "e2-service-0007/workspaces-service.json",
+        "e2-service-0007/e2-service-0007.junit.xml"
+      ]
+    },
+    {
+      "key": "SERVICE-0013/service",
+      "status": "passed",
+      "artifact_paths": [
+        "e2-service-0013/memory-service.json",
+        "e2-service-0013/e2-service-0013.junit.xml"
+      ]
+    },
+    {
+      "key": "SERVICE-0016/service",
+      "status": "passed",
+      "artifact_paths": [
+        "e2-service-0016/diagnostics-service.json",
+        "e2-service-0016/e2-service-0016.junit.xml"
+      ]
+    },
+    {
+      "key": "LEGACY-00/web",
+      "status": "passed",
+      "artifact_paths": [
+        "e2-web/legacy-web-evidence.json",
+        "e2-web/legacy-web-process.log",
+        "e2-web/legacy-web-trace.zip",
+        "e2-web/legacy-web.log",
+        "e2-web/legacy-web.png",
+        "e2-web/e2-web.junit.xml"
+      ]
+    },
+    {
+      "key": "UI-0002/web",
+      "status": "passed",
+      "artifact_paths": [
+        "e2-web/ui-0002-web.log",
+        "e2-web/ui-0002-web/host.log",
+        "e2-web/ui-0002-web/identity.json",
+        "e2-web/ui-0002-web/legacy-web/legacy-web-evidence.json",
+        "e2-web/ui-0002-web/legacy-web/legacy-web-process.log",
+        "e2-web/ui-0002-web/legacy-web/legacy-web-runtime-fallback.png",
+        "e2-web/ui-0002-web/legacy-web/legacy-web-trace.zip",
+        "e2-web/ui-0002-web/legacy-web/legacy-web.png",
+        "e2-web/ui-0002-web/replay-proof.json",
+        "e2-web/ui-0002-web/result.json",
+        "e2-web/ui-0002-web/runtime-accepted-before-release.png",
+        "e2-web/ui-0002-web/runtime-accepted-trace.zip",
+        "e2-web/ui-0002-web/runtime-accepted.png",
+        "e2-web/ui-0002-web/runtime-incompatible-trace.zip",
+        "e2-web/ui-0002-web/runtime-incompatible.png",
+        "e2-web/ui-0002-web/runtime-replay-trace.zip",
+        "e2-web/ui-0002-web/runtime-replay.png",
+        "e2-web/e2-web.junit.xml"
+      ]
+    }
+  ]
+}
