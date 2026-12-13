@@ -197,7 +197,9 @@ test('E1 requires all six cumulative pairs and validates replay artifact binding
   for (const id of services) {
     const missingService = structuredClone(e2);
     missingService[0].cases = missingService[0].cases.filter(item => item.id !== id);
-    assert.throws(() => aggregateReports('E2', missingService, matrix), /missing required/);
+    assert.throws(() => aggregateReports('E2', missingService, matrix), {
+      code:'MISSING_PAIRS', missing:[id + '/service'], message:/missing required/
+    });
     for (const status of ['failed', 'skipped']) {
       const incomplete = structuredClone(e2);
       incomplete[0].cases.find(item => item.id === id).status = status;

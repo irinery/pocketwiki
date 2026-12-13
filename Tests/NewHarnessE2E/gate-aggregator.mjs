@@ -155,7 +155,10 @@ export async function auditE2Group(group, reportPaths, target) {
 function aggregateVerified(stage, reports, matrix, verified) {
   const { identity, actual, expected } = validateRows(stage, reports, matrix);
   const missing = [...expected.keys()].filter((key) => !actual.has(key));
-  if (missing.length) throw new Error('missing required scenario/surface pairs: ' + missing.join(', '));
+  if (missing.length) {
+    throw Object.assign(new Error('missing required scenario/surface pairs: ' + missing.join(', ')),
+      {code:'MISSING_PAIRS', missing});
+  }
   // Only file verification can authorize a service row. Plain reports cannot.
   const unverifiedServices = [...expected.entries()]
     .filter(([key, scenario]) => scenario.stage >= 2 && scenario.kind === 'service-integration' && !verified.has(actual.get(key)))

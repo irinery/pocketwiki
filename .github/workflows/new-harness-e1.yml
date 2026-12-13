@@ -7,6 +7,10 @@ on:
         description: Check E2 service and UI scenarios against pinned dependencies
         type: boolean
         default: false
+      same_host:
+        description: Run inherited E2 UI and services together on the macOS 26 service runner
+        type: boolean
+        default: false
       provider_only:
         description: Diagnose SERVICE-0003 alone on the E2 service runner (no group verdict)
         type: boolean
@@ -41,7 +45,7 @@ jobs:
       - name: Select revisions for the requested regression
         id: revisions
         env:
-          E2: ${{ inputs.inherited_e2 }}
+          E2: ${{ inputs.inherited_e2 || inputs.same_host }}
         run: |
           if [ "$E2" = true ]; then
             pins=docs/rfcs/new-harness/e2-dependency-pins.json
@@ -126,7 +130,7 @@ jobs:
         run: sh script/build_nh00_matrix.sh
 
   e0:
-    if: ${{ !inputs.inherited_e2 && !inputs.provider_only && !inputs.partial_only }}
+    if: ${{ !inputs.inherited_e2 && !inputs.same_host && !inputs.provider_only && !inputs.partial_only }}
     name: Cumulative E1 (service, web, macOS)
     runs-on: macos-15
     timeout-minutes: 120
@@ -206,7 +210,7 @@ jobs:
           retention-days: 14
 
   inherited-e2:
-    if: github.event_name == 'workflow_dispatch' && (inputs.inherited_e2 || inputs.provider_only || inputs.partial_only)
+    if: github.event_name == 'workflow_dispatch' && (inputs.inherited_e2 || inputs.same_host || inputs.provider_only || inputs.partial_only)
     name: E2 / ${{ matrix.scenario }}
     # The Darwin live-object reader requires O_UNIQUE and O_RESOLVE_BENEATH.
     runs-on: ${{ matrix.scenario != 'macos' && 'macos-26' || 'macos-15' }}
@@ -214,7 +218,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: ${{ fromJSON(inputs.provider_only && '["SERVICE-0003"]' || inputs.partial_only && '["partial"]' || '["macos","CONTRACT-00"]') }}
+        scenario: ${{ fromJSON(inputs.provider_only && '["SERVICE-0003"]' || inputs.partial_only && '["partial"]' || inputs.same_host && '["CONTRACT-00"]' || '["macos","CONTRACT-00"]') }}
     env:
       POCKETKERNEL_NH00_ROOT: ${{ github.workspace }}/.build/dependencies/pocketkernel
       MIDDLEWAREAUTH_NHTEST_ROOT: ${{ github.workspace }}/.build/dependencies/middlewareAuth
@@ -381,21 +385,44 @@ jobs:
             failed=1
           fi
           exit "$failed"
+      - name: Exercise macOS on the service host
+        if: "!cancelled() && inputs.same_host && matrix.scenario == 'CONTRACT-00' && steps.pins.outcome == 'success'"
+        run: node Tests/NewHarnessE2E/runner.mjs --stage E2 --surface macos --retain-workdir --report-dir "$RUNNER_TEMP/nh-inherited-e2/macos"
+      - name: Exercise Chromium on the service host
+        if: "!cancelled() && inputs.same_host && matrix.scenario == 'CONTRACT-00' && steps.pins.outcome == 'success'"
+        run: node Tests/NewHarnessE2E/runner.mjs --stage E2 --surface web --retain-workdir --report-dir "$RUNNER_TEMP/nh-inherited-e2/web"
       - name: Verify artifacts and identities on the producing runner
         if: matrix.scenario != 'partial'
         env:
           SCENARIO: ${{ matrix.scenario }}
+          SAME_HOST: ${{ inputs.same_host }}
         run: |
           shopt -s nullglob
           node --input-type=module - "$RUNNER_TEMP"/nh-inherited-e2/e2-*.json "$RUNNER_TEMP"/nh-inherited-e2/*/e2-*.json <<'NODE'
-          import { targetIdentity, auditE2Group, assertPinnedDependencies } from './Tests/NewHarnessE2E/gate-aggregator.mjs';
+          import { targetIdentity, auditE2Group, aggregateReportFiles, assertPinnedDependencies } from './Tests/NewHarnessE2E/gate-aggregator.mjs';
           import { readDependencyPins } from './Tests/NewHarnessE2E/dependency-pins.mjs';
           const { POCKETKERNEL_NH00_ROOT, MIDDLEWAREAUTH_NHTEST_ROOT, GITHUB_SHA, SCENARIO } = process.env;
           const target = await targetIdentity(process.cwd(), POCKETKERNEL_NH00_ROOT, MIDDLEWAREAUTH_NHTEST_ROOT, GITHUB_SHA, 'E2');
           assertPinnedDependencies(target, await readDependencyPins(process.cwd(), 'E2'));
           const group = { macos:'ui', 'CONTRACT-00':'service', 'SERVICE-0003':'provider-only' }[SCENARIO];
-          const result = await auditE2Group(group, process.argv.slice(2), target);
-          console.log(JSON.stringify(result));
+          const reports = process.argv.slice(2);
+          if (group === 'service' && process.env.SAME_HOST === 'true') {
+            const ui = file => /\/e2-(macos|web)\.json$/.test(file);
+            console.log(JSON.stringify(await auditE2Group('service', reports.filter(file => !ui(file)), target)));
+            console.log(JSON.stringify(await auditE2Group('ui', reports.filter(ui), target)));
+            // This opt-in audit checks the actual gate refusal while 0016 remains partial.
+            try {
+              const gate = await aggregateReportFiles('E2', reports, target);
+              console.log(JSON.stringify({stage:gate.stage,gate_passed:gate.gate_passed,missing:[]}));
+            } catch (error) {
+              if (error.code !== 'MISSING_PAIRS' || error.missing.length !== 1 ||
+                  error.missing[0] !== 'SERVICE-0016/service') throw error;
+              console.log(JSON.stringify({stage:'E2',gate_passed:false,missing:error.missing}));
+              console.log('::warning::E2 remains incomplete. SERVICE-0016 has partial evidence only.');
+            }
+          } else {
+            console.log(JSON.stringify(await auditE2Group(group, reports, target)));
+          }
           NODE
       # Keep private checkout contents, raw logs and UI attachments off the public artifact store.
       - name: Summarize test results
