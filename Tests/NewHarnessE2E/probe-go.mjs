@@ -14,7 +14,13 @@ const clientStages = new Map([
   ['provider client before ready failed', 'before_ready_failed'],
   ['provider client selection effects mismatch', 'selection_effects_mismatch'],
   ['provider client after revoke timeout', 'after_revoke_timeout'],
-  ['provider client after revoke failed', 'after_revoke_failed']
+  ['provider client after revoke failed', 'after_revoke_failed'],
+  ['provider client grant transition failed', 'grant_transition_failed'],
+  ['provider client revocation signal failed', 'revocation_signal_failed'],
+  ['provider client bootstrap write failed', 'bootstrap_write_failed'],
+  ['provider client trailing output', 'trailing_output'],
+  ['provider client exit failed', 'exit_failed'],
+  ['provider client start failed', 'start_failed']
 ]);
 
 // The expected suite is fixed by the runner. Never echo untrusted event
@@ -29,7 +35,8 @@ export function goFailureCategory(result, expected) {
     if (event?.Action === 'output' && event.Package === 'github.com/irinery/pocketkernel/harness/datastore' &&
         /^TestProviderSessionWithMiddlewareProcess\/WikiOwnerFlow-(?:js|swift)$/.test(event.Test) &&
         typeof event.Output === 'string') {
-      const label = /^\s*provider_owner_wiki_client_test\.go:\d+: ([a-zA-Z ]{1,70})\n?$/.exec(event.Output)?.[1];
+      // Go attributes Fatal calls in t.Helper() to the parent test file.
+      const label = /^\s*provider_(?:owner_wiki_client|session_middleware)_test\.go:\d+: ([a-zA-Z ]{1,70})\n?$/.exec(event.Output)?.[1];
       if (clientStages.has(label)) stages.set(event.Test, clientStages.get(label));
     }
     if (!['fail', 'skip', 'build-fail'].includes(event?.Action)) continue;

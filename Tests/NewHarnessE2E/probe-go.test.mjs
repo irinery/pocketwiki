@@ -96,6 +96,10 @@ test('provider failure stage requires an exact allowlisted marker in the failed 
   const failure = 'fail ' + pkg + '/' + child;
   assert.equal(classify(marker + '\n'), failure + ' swift_stream_closed');
   assert.equal(classify(marker.replace('stream closed before ready', 'compile timeout')), failure + ' swift_compile_timeout');
+  const helper = marker.replace('provider_owner_wiki_client_test.go:98', 'provider_session_middleware_test.go:1139');
+  assert.equal(classify(helper + '\n'), failure + ' swift_stream_closed');
+  assert.equal(classify(helper.replace('session_middleware', 'other')), failure);
+  assert.equal(classify(helper + ' /private/secret'), failure);
   assert.equal(classify(marker + ' /private/secret'), failure);
   assert.equal(classify(marker, js), failure);
   assert.equal(classify('provider Swift stream closed before ready'), failure);
