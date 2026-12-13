@@ -169,6 +169,7 @@
       "Tests/Harness/memory/CaptureJournalWorkerTests.swift",
       "src/harness/memory/private-projection.mjs",
       "Tests/Harness/memory/private-projection.test.mjs",
+      "Tests/Harness/diagnostics/redaction-worker.mjs",
       "Tests/Harness/diagnostics/r1-owner-flow.mjs",
       "Tests/Harness/diagnostics/r1-owner-flow.test.mjs",
       "Tests/NewHarnessE2E/providers-service.mjs",

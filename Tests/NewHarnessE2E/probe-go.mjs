@@ -1,6 +1,12 @@
+// Darwin sockaddr_un.sun_path has 104 bytes including the terminator.
+// Go's t.TempDir appends a test name, random uint32 and numbered subdir.
+export function fitsProviderSocket(home) {
+  return Buffer.byteLength(home + '/TestMiddlewareProcessThroughHTTPHost4294967295/999/s') < 104;
+}
+
 // Accept only completed, named Go tests in the intended packages. Preserve
 // verbose output in memory for the service-specific parsers, never in reports.
-export function verifyGoTests(result, expected) {
+export function verifyGoTests(result, expected, checkOutput) {
   if (result?.status !== 0 || result.error || typeof result.stdout !== 'string') throw new Error('go test failed');
   const passed = new Set();
   const packages = new Set();
@@ -11,7 +17,11 @@ export function verifyGoTests(result, expected) {
     const pkg = event?.Package?.replace(/^github\.com\/irinery\/pocketkernel\//, '');
     if (!Object.hasOwn(expected, pkg) || event.Package !== 'github.com/irinery/pocketkernel/' + pkg ||
         ['skip', 'fail', 'build-fail'].includes(event.Action) || packages.has(pkg)) throw new Error('unexpected test result');
-    if (event.Action === 'output' && event.Test && expected[pkg].includes(event.Test)) output.push(event.Output);
+    if (event.Action === 'output') {
+      if (typeof event.Output !== 'string') throw new Error('invalid go test output');
+      checkOutput?.(pkg, event.Test, event.Output);
+      if (event.Test && expected[pkg].includes(event.Test)) output.push(event.Output);
+    }
     if (event.Action !== 'pass') continue;
     if (!event.Test) packages.add(pkg);
     else {
@@ -26,6 +36,16 @@ export function verifyGoTests(result, expected) {
     }
   }
   return { status: 0, stdout: output.join('') };
+}
+
+export function checkProviderOutput(pkg, name, output) {
+  const session = 'TestProviderSessionWithMiddlewareProcess/';
+  if (!output.includes('provider rig language=') && !output.includes('PROVIDER_LOST_ACK_PROOF')) return;
+  const marker = /^ +provider_session_middleware_test\.go:[1-9]\d*: (?:provider rig language=(js|swift)|PROVIDER_LOST_ACK_PROOF) [^\r\n]+\n$/.exec(output);
+  if (!marker || pkg !== 'harness/datastore' ||
+      name !== session + (marker[1] ? 'WikiOwnerFlow-' + marker[1] : 'LostACKRestart')) {
+    throw new Error('unexpected provider proof source');
+  }
 }
 
 export function verifyProviderClients(stdout, identity) {

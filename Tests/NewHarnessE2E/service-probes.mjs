@@ -10,7 +10,7 @@ import { readDependencyPins } from './dependency-pins.mjs';
 import { exportGitSnapshot } from './git-snapshot.mjs';
 import { isolatedEnvironment } from './isolated-environment.mjs';
 import { runWithinDeadline } from './deadline-sync.mjs';
-import { verifyGoTests, verifyProviderClients, verifyLostAck } from './probe-go.mjs';
+import { fitsProviderSocket, checkProviderOutput, verifyGoTests, verifyProviderClients, verifyLostAck } from './probe-go.mjs';
 import { prepareDiagnosticsSources, prepareRecallSources, recallCases, descriptorCases, captureCases, captureFileCases, captureReplayCases, reconcileCases, requiredRecallTests } from './kernel-recall-proof.mjs';
 import { runMemoryServiceProof } from './memory-service.mjs';
 import { observeDiagnostics } from './diagnostics-probe.mjs';
@@ -25,6 +25,10 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
     step = 'SERVICE-0003 exige Darwin arm64';
     throw new Error();
   }
+  if (scenario === 'SERVICE-0003' && !fitsProviderSocket(home)) {
+    step = 'comprimento do socket Unix (use um diretório de relatório curto em /tmp)';
+    throw new Error();
+  }
   step = 'snapshot do Kernel';
   const kernel = await exportGitSnapshot(kernelRoot, identity.pocketkernel_sha, path.join(home, 'kernel'), deadline);
   const { GOMODCACHE, GOCACHE } = process.env;
@@ -37,7 +41,8 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
     const names = [...new Set(Object.values(expected).flat().map(name => name.split('/')[0]))];
     const args = ['test', '-mod=readonly', '-race', '-count=1', '-json', '-timeout=175s', ...tags,
       '-run', '^(' + names.join('|') + ')$', ...Object.keys(expected).map(pkg => './' + pkg)];
-    return verifyGoTests(await go(kernel, args, env), expected);
+    return verifyGoTests(await go(kernel, args, env), expected,
+      scenario === 'SERVICE-0003' ? checkProviderOutput : undefined);
   }
   if (scenario === 'SERVICE-0013') {
     step = 'captura, recuperação e replay de memória';
@@ -91,7 +96,7 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
     const failures = 'TestOwnerHTTPProviderDomainFailures';
     const result = await tests({
       'harness/datastore': [session, session + '/WikiOwnerFlow-js', session + '/WikiOwnerFlow-swift',
-        session + '/LostACKRestart', 'TestOwnerHTTPProviderErrorWikiSchema',
+        session + '/LostACKRestart', 'TestProviderClientMarkerBounded', 'TestOwnerHTTPProviderErrorWikiSchema',
         ...[1,2,3].map(mode => 'TestOwnerHTTPProviderErrorWikiSchema/' + mode), failures,
         ...['ERR_PROVIDER_UNAVAILABLE1', 'ERR_CATALOG_STALE2', 'ERR_UNSUPPORTED3',
           'ERR_UNAVAILABLE4', 'ERR_CATALOG_STALE5', 'ERR_UNSUPPORTED6'].map(name => failures + '/' + name)],
@@ -116,9 +121,16 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
   step = 'host privado, exportação aprovada e replay de diagnóstico';
   const wiki = await prepareDiagnosticsSources(root, identity.pocketwiki_sha, path.join(home, 'wiki'), deadline);
   const observations = await observeDiagnostics({ home, binary, identity, runHost: env =>
-    tests({ 'internal/harnessauth': ['TestHealthHostWithPrivateMiddleware', 'TestHealthHostWithPrivateMiddleware/R1Client'] },
+    tests({ 'internal/harnessauth': ['TestHealthHostWithPrivateMiddleware', 'TestHealthHostWithPrivateMiddleware/R1Client',
+      'TestHealthHostWithPrivateMiddleware/VersionNegotiation'] },
       { ...env, PK_WIKI_DIR: wiki, PK_NODE_BINARY: process.execPath }, ['-tags', 'nhmiddlewareproduction']) });
-  return { observations: { ...observations, binary_sha256: localDigest, guarded_export: true, byte_limit: true,
+  step = 'exclusão de campos privados e comparação da prévia com o arquivo aprovado';
+  const redaction = await runWithinDeadline(process.execPath, ['Tests/Harness/diagnostics/redaction-worker.mjs',
+    identity.pocketkernel_sha], { cwd:wiki, env:isolatedEnvironment(home), maxBuffer:1024 }, deadline);
+  if (redaction.status !== 0 || redaction.error || redaction.stderr !== '' ||
+      redaction.stdout !== observations.export_hash + '\n') throw new Error();
+  return { observations: { ...observations, unsupported_logs_excluded:true, binary_sha256: localDigest, guarded_export: true, byte_limit: true,
+      negotiation: { incompatible_status:426, legacy_before:200, legacy_after:200, ledger_unchanged:true },
       r1_client: { pages: 2, boundary: 2, scanned: 4, applied: 1, foreign_cursor_denied: true, revoked: true } },
     missing: ['negotiated_log_export', 'public_r1_transport', 'production_provisioning'] };
 }

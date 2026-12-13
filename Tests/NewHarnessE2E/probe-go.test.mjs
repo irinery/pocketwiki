@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { verifyGoTests, verifyProviderClients } from './probe-go.mjs';
+import { fitsProviderSocket, checkProviderOutput, verifyGoTests, verifyProviderClients } from './probe-go.mjs';
 import { aggregateReports } from './gate-aggregator.mjs';
+
+test('provider socket fits the private Darwin path in bytes, including the Go suffix', () => {
+  const short = '/private/tmp/pwe2.12345678/nh-abcdef/providers';
+  assert.ok(fitsProviderSocket(short));
+  assert.equal(fitsProviderSocket(short.replace('nh-', 'nh-test-runtime-')), false);
+  const boundary = '/'.padEnd(103 - Buffer.byteLength('/TestMiddlewareProcessThroughHTTPHost4294967295/999/s'), 'a');
+  assert.ok(fitsProviderSocket(boundary));
+  assert.equal(fitsProviderSocket(boundary + 'a'), false);
+  assert.equal(fitsProviderSocket(boundary.slice(0, -1) + 'á'), false);
+});
 
 const pkg = 'harness/datastore';
 const expected = { [pkg]: ['TestSession', 'TestSession/js', 'TestSession/swift'] };
@@ -48,4 +58,16 @@ test('provider recovery requires one exact marker and no new adapter calls', asy
     line.replace('bindings":1', 'bindings":2'), line.replace('receipts":1', 'receipts":2,"receipts":1')]) {
     assert.throws(() => verifyLostAck(invalid));
   }
+});
+
+test('rejects provider markers from another package or subtest, including ignored tests', () => {
+  const name = 'TestProviderSessionWithMiddlewareProcess/WikiOwnerFlow-js';
+  const line = '    provider_session_middleware_test.go:1139: provider rig language=js evidence\n';
+  checkProviderOutput(pkg, name, line);
+  assert.throws(() => checkProviderOutput('harness/providers', name, line));
+  assert.throws(() => checkProviderOutput(pkg, name, line.replace('js', 'swift')));
+  assert.throws(() => checkProviderOutput(pkg, name, 'untrusted ' + line));
+  assert.throws(() => checkProviderOutput(pkg, name, line + line));
+  const forged = stream([event('output', 'ignored', line), ...success]);
+  assert.throws(() => verifyGoTests(forged, expected, checkProviderOutput), /unexpected provider proof source/);
 });

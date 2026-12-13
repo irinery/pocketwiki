@@ -67,7 +67,8 @@ export function prepareRecallSources(repository, sha, destination, deadline) {
 
 export function prepareDiagnosticsSources(repository, sha, destination, deadline) {
   return prepareWorker(repository, sha, destination, deadline, [
-    'Tests/Harness/diagnostics/r1-owner-flow.mjs',
+    'Tests/Harness/diagnostics/r1-owner-flow.mjs', 'Tests/Harness/diagnostics/redaction-worker.mjs',
+    'src/harness/diagnostics/service.mjs',
     'src/harness/diagnostics/r1-projection.mjs', 'src/harness/diagnostics/projection.mjs',
     'src/harness/contracts/validate.mjs', 'src/harness/contracts/harness-v1.schema.json'
   ]);

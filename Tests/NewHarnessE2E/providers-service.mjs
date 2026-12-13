@@ -1,11 +1,15 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { fitsProviderSocket } from './probe-go.mjs';
 import { providerArtifact } from './providers-proof.mjs';
 import { probe } from './service-probes.mjs';
 
 export async function runProvidersService({ kernelRoot, middlewareRoot, artifactDir, tempHome, identity, deadline }) {
   const home = path.join(await realpath(tempHome), 'providers');
+  if (!fitsProviderSocket(home)) {
+    throw Object.assign(new Error('SERVICE-0003 exige um caminho curto para o socket Unix. Use TMPDIR=/tmp.'), { exitCode:2 });
+  }
   await mkdir(home, { mode:0o700 });
   const nonce = randomBytes(16).toString('hex');
   const filename = 'providers-service.json';

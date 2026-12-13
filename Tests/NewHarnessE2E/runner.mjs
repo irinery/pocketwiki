@@ -57,13 +57,13 @@ try {
   const unsupported = selected.filter(({ scenario }) => !['CONTRACT-00', 'LEGACY-00', 'SERVICE-0002', 'UI-0002', 'SERVICE-0003', 'SERVICE-0005', 'SERVICE-0006', 'SERVICE-0007'].includes(scenario.id));
   if (unsupported.length) throw configError('faltam dependências/handlers dos cenários: ' + unsupported.map(({ scenario }) => scenario.id).join(', '));
 
-  if (selected.some(({ scenario }) => scenario.id === 'SERVICE-0003') &&
-      (process.platform !== 'darwin' || process.arch !== 'arm64')) {
+  const needsProviders = selected.some(({ scenario }) => scenario.id === 'SERVICE-0003');
+  if (needsProviders && (process.platform !== 'darwin' || process.arch !== 'arm64')) {
     throw configError('SERVICE-0003 exige o binário fixado de MiddlewareAuth para Darwin arm64');
   }
 
   await mkdir(reportDir, { recursive: true });
-  tempHome = await mkdtemp(path.join(os.tmpdir(), 'nh-test-runtime-'));
+  tempHome = await mkdtemp(path.join(os.tmpdir(), needsProviders ? 'nh-' : 'nh-test-runtime-'));
   await mkdir(artifactDir, { recursive: true });
 
   const cases = [];

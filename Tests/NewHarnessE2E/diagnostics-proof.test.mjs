@@ -1,3 +1,5 @@
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
@@ -128,4 +130,17 @@ test('recusa chaves duplicadas, bytes extras e UTF-8 inválido sem ecoar a entra
     Buffer.from(raw.replace('401', '401.0')), Buffer.from('\uFEFF' + raw),
     Buffer.from([0xff]), Buffer.alloc(16_385)
   ]) assert.throws(() => decodeDiagnosticsProof(bytes), { message: rejection });
+});
+
+test('unsupported logs never reach the preview, stored record or child streams', () => {
+  const script = fileURLToPath(new URL('../Harness/diagnostics/redaction-worker.mjs', import.meta.url));
+  for (const sha of [kernelSHA, 'invalid']) {
+    const result = spawnSync(process.execPath, [script, sha], {
+      encoding:'utf8', timeout:5000, maxBuffer:1024, env:{}
+    });
+    assert.equal(result.status, sha === kernelSHA ? 0 : 1);
+    // Avoid echoing a rejected frame into the test log.
+    assert.ok(result.stderr === '');
+    assert.ok(result.stdout === (sha === kernelSHA ? fixture().export_hash + '\n' : ''));
+  }
 });
