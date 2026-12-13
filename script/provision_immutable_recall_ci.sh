@@ -39,7 +39,11 @@ publish_session() {
     sudo -n /bin/mkdir -m 0550 "$parent"
   done
   session="$parent/session-$4.json"
-  sudo -n /usr/bin/tee "$session" >/dev/null
+  # Read at most one byte beyond the transfer budget, even on a bad pipe.
+  # The parent cannot be traversed by the reader until the final handoff.
+  /usr/bin/head -c 2097153 | sudo -n /usr/bin/tee "$session" >/dev/null
+  size=$(sudo -n /usr/bin/stat -f '%z' "$session")
+  [ "$size" -gt 0 ] && [ "$size" -le 2097152 ] || exit 2
   sudo -n /bin/chmod 0440 "$session"
 }
 
@@ -55,5 +59,13 @@ else
   done
 fi
 sudo -n /usr/bin/chgrp -R "$gid" "$published"
+if [ "$#" -eq 4 ]; then
+  # No payload or destination is accepted back from the coordinator. FD 3
+  # carries only the final decision under the live authority reservation.
+  digest=$(sudo -n /bin/cat "$session" | /usr/bin/shasum -a 256)
+  printf 'STAGED %s\n' "${digest%% *}"
+  IFS= read -r decision <&3 || exit 2
+  [ "$decision" = ACTIVATE ] || exit 2
+fi
 sudo -n /usr/sbin/chown "$uid:$gid" "$outer"
 printf '%s\n' "$published"

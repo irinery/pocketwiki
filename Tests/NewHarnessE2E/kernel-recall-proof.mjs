@@ -85,6 +85,11 @@ export const requiredRecallTests = Object.freeze([
   'TestCaptureFilesAnchored', ...captureFileCases.map(part => 'TestCaptureFilesAnchored/' + part),
   'TestCaptureProcessReplay', ...captureReplayCases.map(part => 'TestCaptureProcessReplay/' + part),
   ...['js', 'swift'].map(client => 'TestCaptureProcessReplay/' + client + '/reconcile_lost_ack/committed_recall'),
+  'TestCapturePublisherHandshake', ...['allowed', 'revoked_before_activation', 'wrong_digest']
+    .map(name => 'TestCapturePublisherHandshake/' + name),
+  'TestDeliverCommittedCaptureKeepsReservationAfterCancellation',
+  'TestDeliverCommittedCaptureRechecksPreparedFiles', ...['archive', 'session', 'receipts']
+    .map(name => 'TestDeliverCommittedCaptureRechecksPreparedFiles/' + name),
   'TestDeliverCommittedCapture', 'TestDeliverCommittedCaptureRefuses',
   ...capturePublicationDenials.map(name => 'TestDeliverCommittedCaptureRefuses/' + name),
   'TestDeliverCommittedCaptureFailedHandoff', 'TestDeliverCommittedCaptureFailedHandoff/callback_error',

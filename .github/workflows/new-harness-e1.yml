@@ -273,13 +273,15 @@ jobs:
                  and .observations.committed_recall.cross_uid==true
                  and .observations.committed_recall.clients==["js","swift"]
                  and .observations.committed_recall.exact_sessions==true
+                 and .observations.committed_recall.activation_checked==true
+                 and .observations.committed_recall.cancellation_reserved==true
                  and .observations.committed_recall.confirmed_after_restart==true
                  and .observations.swift_replay==.observations.projection
                  and .observations.guarded_projection.clients==["js","swift"]
                  and .observations.guarded_projection.edited_note_revision==2
                  and .observations.guarded_projection.revision==4)
                  | {scenario,immutable_cross_uid:.observations.immutable_cross_uid,
-                    committed_cross_uid:.observations.committed_recall.clients,
+                    committed_cross_uid:.observations.committed_recall.clients,activation_checked:.observations.committed_recall.activation_checked,
                     swift_replay:.observations.swift_replay.applied,edited_revision:.observations.guarded_projection.edited_note_revision}' \
               "$partial/0013/service-0013.partial.json" || failed=1
           else
