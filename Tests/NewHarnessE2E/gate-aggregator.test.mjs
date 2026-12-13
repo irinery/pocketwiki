@@ -2,11 +2,11 @@ import test from 'node:test';
 import { replayProofSHA256, canonicalJSON } from './replay-proof.mjs';
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { appendFile, link, mkdtemp, mkdir, open, readFile, realpath, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import matrix from '../../docs/rfcs/new-harness/matriz-verificacao.json' with { type: 'json' };
-import { auditE2Group, aggregateReportFiles, aggregateReports, targetIdentity, assertSameIdentity, assertPinnedDependencies, fixtureDigest } from './gate-aggregator.mjs';
+import { auditE2Group, aggregateReportFiles, aggregateReports, targetIdentity, assertSameIdentity, assertPinnedDependencies, fixtureDigest, readVerifiedServiceProof } from './gate-aggregator.mjs';
 
 const sha1 = 'a'.repeat(40);
 const sha256 = 'b'.repeat(64);
@@ -304,4 +304,56 @@ test('isolated E2 audit requires exact coverage and the current checkout before 
   await assert.rejects(auditE2Group('service', [file, file], identity), /duplicate/);
   await writeFile(file, JSON.stringify({ ...contract, cases: undefined, status: 'partial', gate_passed: false }));
   await assert.rejects(auditE2Group('service', [file], identity), /cases must be an array/);
+});
+
+test('service proof reader bounds input and rejects links and non-files', async () => {
+  const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'nh-service-proof-')));
+  const file = path.join(dir, 'proof');
+  await writeFile(file, Buffer.alloc(32_768, 65), {mode:0o600});
+  assert.equal((await readVerifiedServiceProof(file)).length, 32_768);
+  const alias = path.join(dir, 'alias');
+  await symlink(file, alias);
+  await assert.rejects(readVerifiedServiceProof(alias), /invalid service artifact file/);
+  const parentAlias = path.join(dir, 'parent-alias');
+  await symlink(dir, parentAlias);
+  await assert.rejects(readVerifiedServiceProof(path.join(parentAlias, 'proof')), /invalid service artifact file/);
+  const hard = path.join(dir, 'hard');
+  await link(file, hard);
+  await assert.rejects(readVerifiedServiceProof(file), /invalid service artifact file/);
+  await assert.rejects(readVerifiedServiceProof(hard), /invalid service artifact file/);
+  await assert.rejects(readVerifiedServiceProof(dir), /invalid service artifact file/);
+  const oversized = path.join(dir, 'oversized');
+  await writeFile(oversized, Buffer.alloc(32_769, 65));
+  await assert.rejects(readVerifiedServiceProof(oversized), /invalid service artifact file/);
+});
+
+test('service proof reader rejects growth and replacement during its read', async t => {
+  const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'nh-service-proof-race-')));
+  const file = path.join(dir, 'proof');
+  await writeFile(file, 'synthetic original', {mode:0o600});
+  const probe = await open(file, 'r');
+  const prototype = Object.getPrototypeOf(probe);
+  const originalRead = prototype.read;
+  await probe.close();
+  for (const mutation of [
+    async () => appendFile(file, Buffer.alloc(32_768)),
+    async () => { await writeFile(file, 'synthetic modified'); await utimes(file, 1, 1); },
+    async () => {
+      const replacement = path.join(dir, 'replacement');
+      await writeFile(replacement, 'synthetic original');
+      await rename(replacement, file);
+    }
+  ]) {
+    let changed = false;
+    const mocked = t.mock.method(prototype, 'read', async function (...args) {
+      const result = await originalRead.apply(this, args);
+      if (!changed && result.bytesRead > 0) { changed = true; await mutation(); }
+      return result;
+    });
+    try {
+      await assert.rejects(readVerifiedServiceProof(file), /invalid service artifact file/);
+      assert.equal(changed, true);
+    } finally { mocked.mock.restore(); }
+    await writeFile(file, 'synthetic original');
+  }
 });

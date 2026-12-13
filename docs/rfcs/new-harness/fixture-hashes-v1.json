@@ -176,6 +176,8 @@
       "Tests/NewHarnessE2E/agent-ci-proof.test.mjs",
       "Tests/NewHarnessE2E/service-probes.mjs",
       "Tests/NewHarnessE2E/partial-evidence.mjs",
+      "Tests/NewHarnessE2E/memory-proof.mjs",
+      "Tests/NewHarnessE2E/memory-integration.mjs",
       "Tests/NewHarnessE2E/memory-observations.mjs",
       "Tests/NewHarnessE2E/memory-observations.test.mjs",
       "Tests/NewHarnessE2E/diagnostics-observations.mjs",

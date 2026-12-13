@@ -25,6 +25,8 @@ function fixture(crossUID = false) {
       publication_denials:[...capturePublicationDenials], cancellation_reserved:true, activation_checked:crossUID, cross_uid:crossUID},
     historical_delivery:{separate_user_data:true, question_bound:true, system_unchanged:true, redirects_denied:true,
       single_use:true, destination_bound:true, expires_after_handoff:true, middleware_requires_strict_output:true},
+    guarded_snapshot: { clients:['js','swift'], boundary:101, pages:[50,50,1], replayed:3,
+      applied:1, final_notes:102, fresh_pages:[50,50,2], exact_inventory:true },
     guarded_projection:{pages:2, boundary:2, applied:2, final_notes:3, revision:4, edited_note_revision:2,
       clients:['js','swift'], revoked_read_denied:true, separate_principals:true},
     authorized_writes:[...writeCases], kernel_project_read:[...recallCases], bound_descriptor:[...descriptorCases],
@@ -80,6 +82,8 @@ test('recusa campos extras, alterações de evidência e listas incompletas ou r
     x => {x.capture_resume.owner_clients.pop();}, x => {x.capture_resume.terminal_integrity = false;},
     x => {x.capture_resume.guarded_ack = false;}, x => {x.capture_resume.owner_recall = false;},
     x => {x.capture_resume.exclusive_writer = false;}, x => {delete x.capture_resume.exclusive_writer;},
+    x => {x.guarded_snapshot.pages[2] = 2;}, x => {x.guarded_snapshot.applied = 2;},
+    x => {x.guarded_snapshot.clients.pop();}, x => {x.guarded_snapshot.exact_inventory = false;},
     x => {x.guarded_projection.clients = ['swift','js'];}
   ]) {
     const obs = fixture(); mutate(obs); denied(() => validateMemoryObservations(obs, {crossUID:false}));
@@ -117,4 +121,30 @@ test('audita os bytes da prova privada sem permitir promoção ou trocar o modo 
   await assert.rejects(verifyPartialFile(join(dir, 'sym'), bytes, expected), reject);
   await link(file, join(dir, 'hard'));
   await assert.rejects(verifyPartialFile(file, bytes, expected), reject);
+});
+
+test('prova integrada vincula escopo, casos completos, prazo e nonce ao build hospedado', async () => {
+  const {memoryArtifact, validateMemoryArtifact} = await import('./memory-proof.mjs');
+  const report = { pocketwiki_sha:'a'.repeat(40), pocketkernel_sha:'b'.repeat(40), middlewareauth_sha:'c'.repeat(40),
+    fixture_sha256:'d'.repeat(64), matrix_sha256:'e'.repeat(64), schema_sha256:'f'.repeat(64), auth_mode:'host_local', seed:20261102 };
+  const nonce = '1'.repeat(32);
+  const bytes = memoryArtifact(report, nonce, 61000, fixture(true));
+  const verify = (data, row = {}, patch = {}) => validateMemoryArtifact(data, {
+    id:'SERVICE-0013', surface:'service', status:'passed', memory_nonce:nonce,
+    memory_proof_sha256:createHash('sha256').update(data).digest('hex'), ...row
+  }, {...report,...patch});
+  verify(bytes);
+  for (const key of Object.keys(report)) assert.throws(() => verify(bytes, {}, {[key]:null}));
+  for (const row of [{status:'skipped'}, {memory_nonce:'2'.repeat(32)}, {memory_proof_sha256:'0'.repeat(64)},
+    {id:'SERVICE-0016'}, {surface:'web'}]) assert.throws(() => verify(bytes,row));
+  for (const edit of [v => {delete v.cases['01-05'];}, v => {v.gate_passed = true;}, v => {v.elapsed_ms = 180001;},
+    v => {v.observations.guarded_snapshot.applied = 2;}, v => {v.observations = fixture(false);},
+    v => {v.observations.capture_resume.exclusive_writer = false;}, v => {v.observations.approved_export.personal_note = true;}]) {
+    const changed = JSON.parse(bytes);
+    edit(changed);
+    assert.throws(() => verify(Buffer.from(JSON.stringify(changed) + '\n')));
+  }
+  assert.throws(() => verify(Buffer.from('{"version":1,' + bytes.toString().slice(1))));
+  assert.throws(() => memoryArtifact(report, nonce, 1000, fixture(false)));
+  assert.throws(() => verify(Buffer.from(JSON.stringify({version:2,status:'partial',observations:fixture(true)}))));
 });

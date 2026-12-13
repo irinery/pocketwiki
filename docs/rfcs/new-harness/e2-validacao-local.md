@@ -444,3 +444,19 @@ O host exige autorização de leitura de projeto e thread e uma credencial de ap
 O teste de portabilidade da fachada JS também exclui a nota pessoal, mesmo quando ela já existe no store. Esse teste isolado continua registrando a falta de autoridade de exportação. Somente o probe que executa os casos do Kernel pode registrar a aprovação privada. A autorização da #83 não instala um seletor de destino ou uma rota de exportação no produto.
 
 Para conferir o formato e a importação com a fachada real, execute `node --test Tests/Harness/memory/owner-export.test.mjs`. A verificação de autoridade faz parte de `SERVICE-0013`.
+
+### Verificação integrada da memória no E2
+
+O job de serviços de `inherited_e2` executa o comando abaixo em macOS arm64 descartável, com os caches Go do job, dependências fixadas e diretório de relatórios privado. O script de provisionamento recusa o uso na máquina de desenvolvimento.
+
+```sh
+published=$(sh script/provision_immutable_recall_ci.sh)
+PK_RECALL_IMMUTABLE_PARENT="$published" ./script/test_new_harness_e2e.sh \
+  --stage E2 --surface service --only-service SERVICE-0013 --retain-workdir --report-dir "$reports/0013"
+```
+
+O runner inicia uma execução nova. A prova `e2-service-0013/memory-service.json` vincula o nonce do caso, o prazo, as seis identidades e os grupos de observações aos testes 01-01 a 01-05. O agregador relê o arquivo pelo descritor e verifica o SHA-256, os bytes canônicos e a presença de todas as observações, inclusive leitura imutável entre UIDs. Um arquivo `.partial.json` não serve como entrada. O resumo do job inclui apenas identificadores, hashes e resultado do grupo. Apenas o agregador da matriz inteira pode aprovar o E2.
+
+Em 01-05, cada gravação de nota passa pela autorização do Kernel. O cliente JS e o Swift recebem as mesmas páginas de 50, 50 e 1 notas. A nota 102 é gravada após a primeira página, e o evento é entregue três vezes ao longo da montagem e do replay. O inventário final deve coincidir com nova leitura de 50, 50 e 2 notas. O teste falha se o binário Swift estiver ausente. O escopo de exportação continua restrito ao teste, sem notas pessoais.
+
+O probe separado de diagnóstico exige 101 componentes persistidos, páginas de 100 e 1, mutação entre páginas e comparação com a releitura após replay. O relatório limita a prévia a 100 componentes e informa truncamento. O teste também exige que a revogação encerre o acesso e descarte o cache. O contrato 1.0 continua fechado.

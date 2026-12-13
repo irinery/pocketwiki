@@ -37,6 +37,8 @@ export function validateMemoryObservations(observations, options) {
       historical_delivery: { separate_user_data:true, question_bound:true, system_unchanged:true,
         redirects_denied:true, single_use:true, destination_bound:true, expires_after_handoff:true,
         middleware_requires_strict_output:true },
+      guarded_snapshot: { clients:['js','swift'], boundary:101, pages:[50,50,1], replayed:3,
+        applied:1, final_notes:102, fresh_pages:[50,50,2], exact_inventory:true },
       guarded_projection: { pages:2, boundary:2, applied:2, final_notes:3, revision:4,
         edited_note_revision:2, clients:['js', 'swift'], revoked_read_denied:true, separate_principals:true },
       authorized_writes:writeCases, kernel_project_read:recallCases, bound_descriptor:descriptorCases,

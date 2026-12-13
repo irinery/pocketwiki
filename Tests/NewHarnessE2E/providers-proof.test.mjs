@@ -66,6 +66,7 @@ test('provider-only audit rereads evidence and cannot satisfy the service group 
   await writeFile(join(dir, proof), bytes);
   await writeFile(file, JSON.stringify({ ...report, version: '0.2.0', stage: 'E2', exit_code: 0, cases: [row] }));
   const result = await auditE2Group('provider-only', [file], identity);
+  assert.deepEqual(result.proof_sha256, {'SERVICE-0003':row.providers_proof_sha256});
   assert.deepEqual(result.verified_pairs, ['SERVICE-0003/service']);
   assert.equal(result.gate_passed, false);
   await assert.rejects(auditE2Group('service', [file], identity), /coverage mismatch/);

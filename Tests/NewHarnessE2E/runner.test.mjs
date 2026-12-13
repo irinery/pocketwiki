@@ -8,12 +8,18 @@ import { aggregateReports } from './gate-aggregator.mjs';
 const runner = fileURLToPath(new URL('./runner.mjs', import.meta.url));
 const existingDirectory = fileURLToPath(new URL('.', import.meta.url));
 
-function contract({ stage = 'E2', surface = 'service', retain = true } = {}) {
+function contract({ stage = 'E2', surface = 'service', retain = true, id = 'CONTRACT-00' } = {}) {
   const args = [runner, '--stage', stage, '--surface', surface, '--report-dir', existingDirectory,
-    '--only-service', 'CONTRACT-00'];
+    '--only-service', id];
   if (retain) args.push('--retain-workdir');
   return spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 5000 });
 }
+
+test('memória isolada aceita apenas a seleção E2 retida', () => {
+  const id = 'SERVICE-0013';
+  assert.match(contract({id}).stderr, /--retain-workdir exige um --report-dir novo/);
+  assert.match(contract({id,stage:'E1'}).stderr, /--only-service exige E2/);
+});
 
 test('CONTRACT-00 isolado passa pelo parser e exige diretório novo', () => {
   // An existing directory stops preflight before any build or lane.

@@ -1,4 +1,5 @@
 import { DEFAULT_FIXTURE_SEED } from '../Harness/runtime/fixture-identities.mjs';
+import { validateMemoryArtifact } from './memory-proof.mjs';
 import { validateProvidersArtifact } from './providers-proof.mjs';
 import { validateWorkspacesArtifact } from './workspaces-proof.mjs';
 import { validatePermissionsArtifact } from './permissions-proof.mjs';
@@ -8,11 +9,13 @@ import { assertTrackedFlags } from './git-snapshot.mjs';
 import { historicalPin, readDependencyPins } from './dependency-pins.mjs';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { lstat, readFile, realpath } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { lstat, open, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const serviceVerifiers = new Map([
+  ['SERVICE-0013', ['memory_proof_path', validateMemoryArtifact]],
   ['SERVICE-0003', ['providers_proof_path', validateProvidersArtifact]],
   ['SERVICE-0005', ['composer_proof_path', validateComposerArtifact]],
   ['SERVICE-0006', ['permissions_proof_path', validatePermissionsArtifact]],
@@ -137,10 +140,16 @@ export async function auditE2Group(group, reportPaths, target) {
       actual.size !== required.length || required.some(key => !actual.has(key))) {
     throw new Error('E2 group coverage mismatch');
   }
+  const proof_sha256 = {};
   for (const row of actual.values()) {
-    if (serviceVerifiers.has(row.id) && !verified.has(row)) throw new Error('unverified service');
+    const verifier = serviceVerifiers.get(row.id);
+    if (!verifier) continue;
+    if (!verified.has(row)) throw new Error('unverified service');
+    const digest = row[verifier[0].replace(/_path$/, '_sha256')];
+    if (!/^[0-9a-f]{64}$/.test(digest)) throw new Error('invalid verified digest');
+    proof_sha256[row.id] = digest;
   }
-  return { group, verified_pairs: required, ...identity, gate_passed: false };
+  return { group, verified_pairs: required, proof_sha256, ...identity, gate_passed: false };
 }
 
 function aggregateVerified(stage, reports, matrix, verified) {
@@ -259,6 +268,42 @@ function isSafeRelativePath(value) {
   return segments.every((segment) => segment !== '' && segment !== '.' && segment !== '..');
 }
 
+// Read the exact checked object, including an extra byte to detect growth.
+// The containing report directory must remain private throughout verification.
+export async function readVerifiedServiceProof(file) {
+  const invalid = () => new Error('invalid service artifact file');
+  const limit = 32_768;
+  const valid = info => info.isFile() && info.uid === BigInt(process.geteuid()) && info.nlink === 1n &&
+    info.size >= 0n && info.size <= BigInt(limit);
+  const same = (a, b) => a.dev === b.dev && a.ino === b.ino && a.mode === b.mode && a.uid === b.uid &&
+    a.gid === b.gid && a.nlink === b.nlink && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs;
+  let handle;
+  try {
+    if (await realpath(file) !== file) throw invalid();
+    const named = await lstat(file, {bigint:true});
+    if (!valid(named)) throw invalid();
+    handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const before = await handle.stat({bigint:true});
+    if (!valid(before) || !same(named, before)) throw invalid();
+    const buffer = Buffer.alloc(limit + 1);
+    let length = 0;
+    while (length < buffer.length) {
+      const {bytesRead} = await handle.read(buffer, length, buffer.length - length, length);
+      if (bytesRead === 0) break;
+      length += bytesRead;
+    }
+    const after = await handle.stat({bigint:true});
+    const namedAfter = await lstat(file, {bigint:true});
+    if (length > limit || BigInt(length) !== before.size || !valid(after) || !valid(namedAfter) ||
+        !same(before, after) || !same(after, namedAfter) || await realpath(file) !== file) throw invalid();
+    return buffer.subarray(0, length);
+  } catch {
+    throw invalid();
+  } finally {
+    await handle?.close();
+  }
+}
+
 async function verifyArtifacts(reportPath, report, verified) {
   if (!report || !Array.isArray(report.cases)) throw new Error('report cases must be an array');
   const reportDirectory = await realpath(path.dirname(reportPath));
@@ -294,9 +339,7 @@ async function verifyArtifacts(reportPath, report, verified) {
         throw new Error('service evidence verifier unavailable: missing artifact binding for ' + result.id);
       }
       const file = path.resolve(reportDirectory, ...relative.split('/'));
-      const metadata = await lstat(file);
-      if (!metadata.isFile() || metadata.size > 32_768 || await realpath(file) !== file) throw new Error('invalid service artifact file');
-      validate(await readFile(file), result, report);
+      validate(await readVerifiedServiceProof(file), result, report);
       verified.add(result);
     }
     for (const relativePath of result.artifact_paths) {

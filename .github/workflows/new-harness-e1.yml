@@ -24,7 +24,7 @@ permissions:
 
 jobs:
   linux-regression:
-    if: ${{ !inputs.inherited_e2 && !inputs.provider_only && !inputs.partial_only }}
+    if: ${{ !inputs.provider_only && !inputs.partial_only }}
     name: Linux regression (Node and Go)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -35,12 +35,30 @@ jobs:
     steps:
       - name: Checkout PocketWiki
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Select revisions for the requested regression
+        id: revisions
+        env:
+          E2: ${{ inputs.inherited_e2 }}
+        run: |
+          if [ "$E2" = true ]; then
+            pins=docs/rfcs/new-harness/e2-dependency-pins.json
+            for repo in pocketkernel middlewareauth; do
+              sha=$(jq -er --arg key "$repo" '.[$key] | select(test("^[0-9a-f]{40}$"))' "$pins")
+              echo "$repo=$sha" >> "$GITHUB_OUTPUT"
+            done
+          else
+            echo "pocketkernel=582e216c13feb7485fa9620d9543b272ec3794b5" >> "$GITHUB_OUTPUT"
+            echo "middlewareauth=04f44f62126c785f7b28718d2eff837c28cb65df" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Checkout pinned PocketKernel
         uses: actions/checkout@v4
         with:
           repository: irinery/pocketkernel
-          ref: 582e216c13feb7485fa9620d9543b272ec3794b5
+          ref: ${{ steps.revisions.outputs.pocketkernel }}
           path: .build/dependencies/pocketkernel
           ssh-key: ${{ secrets.POCKETKERNEL_DEPLOY_KEY }}
           persist-credentials: false
@@ -49,8 +67,9 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: irinery/middlewareAuth
-          ref: 04f44f62126c785f7b28718d2eff837c28cb65df
+          ref: ${{ steps.revisions.outputs.middlewareauth }}
           path: .build/dependencies/middlewareAuth
+          persist-credentials: false
 
       - name: Node.js
         uses: actions/setup-node@v4
@@ -72,8 +91,8 @@ jobs:
           command -v ps
           command -v jq
           git rev-parse HEAD
-          test "$(git -C "$POCKETKERNEL_NH00_ROOT" rev-parse HEAD)" = 582e216c13feb7485fa9620d9543b272ec3794b5
-          test "$(git -C "$MIDDLEWAREAUTH_NHTEST_ROOT" rev-parse HEAD)" = 04f44f62126c785f7b28718d2eff837c28cb65df
+          test "$(git -C "$POCKETKERNEL_NH00_ROOT" rev-parse HEAD)" = "${{ steps.revisions.outputs.pocketkernel }}"
+          test "$(git -C "$MIDDLEWAREAUTH_NHTEST_ROOT" rev-parse HEAD)" = "${{ steps.revisions.outputs.middlewareauth }}"
 
       - name: Install Node dependencies
         run: npm ci --include=dev
@@ -294,7 +313,10 @@ jobs:
           fi
           partial=$(mktemp -d "$TMPDIR/nh-e2-XXXXXXXX")
           published=$(sh script/provision_immutable_recall_ci.sh)
-          if PK_RECALL_IMMUTABLE_PARENT="$published" node Tests/NewHarnessE2E/service-probes.mjs \
+          if [ "$SCENARIO" = CONTRACT-00 ]; then
+            PK_RECALL_IMMUTABLE_PARENT="$published" node Tests/NewHarnessE2E/runner.mjs --stage E2 --surface service \
+              --only-service SERVICE-0013 --retain-workdir --report-dir "$reports/0013" || failed=1
+          elif PK_RECALL_IMMUTABLE_PARENT="$published" node Tests/NewHarnessE2E/service-probes.mjs \
             --report-dir "$partial/0013" --only-service SERVICE-0013; then
             jq -ce 'select(.version==2 and .status=="partial" and .gate_passed==false and .observations.immutable_cross_uid==true
                  and .observations.capture_resume.owner_clients==["js","swift"]
@@ -313,6 +335,8 @@ jobs:
                  and .observations.committed_recall.cancellation_reserved==true
                  and .observations.committed_recall.confirmed_after_restart==true
                  and .observations.swift_replay==.observations.projection
+                 and .observations.guarded_snapshot.pages==[50,50,1]
+                 and .observations.guarded_snapshot.fresh_pages==[50,50,2]
                  and .observations.guarded_projection.clients==["js","swift"]
                  and .observations.guarded_projection.edited_note_revision==2
                  and .observations.guarded_projection.revision==4)
@@ -329,6 +353,8 @@ jobs:
           fi
           if PK_DIAGNOSTICS_IMMUTABLE=1 node Tests/NewHarnessE2E/service-probes.mjs --report-dir "$partial/0016" --only-service SERVICE-0016; then
             jq -ce 'select(.version==2 and .status=="partial" and .gate_passed==false and .observations.client_preview.exact_bytes==true
+                 and .observations.r1_inventory.pages==[100,1]
+                 and .observations.r1_inventory.fresh_equal==true
                  and .observations.export_command.receipt_and_result==true
                  and .observations.export_command.effects==1
                  and .observations.client_preview.revoked_approval_denied==true
@@ -338,6 +364,7 @@ jobs:
                  and .observations.export_expiry_boundary_checked==true)
                  | {scenario,exact_bytes:.observations.client_preview.exact_bytes,export_count:.observations.client_preview.export_count,pin_mismatch_denied:.observations.bridge_bootstrap.pin_mismatch_denied,
                     child_exit_no_tcp:.observations.bridge_bootstrap.child_exit_no_tcp,
+                    r1_inventory:.observations.r1_inventory,
                     export_command:.observations.export_command,
                     immutable_executable:.observations.bridge_bootstrap.immutable_executable,
                     expiry_checked:.observations.export_expiry_boundary_checked}' \

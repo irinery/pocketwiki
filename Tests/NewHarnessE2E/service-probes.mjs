@@ -22,7 +22,7 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 const scenarios = ['SERVICE-0003', 'SERVICE-0013', 'SERVICE-0016'];
 const hostedEnv = { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted',
   RUNNER_OS: 'macOS', GITHUB_REPOSITORY: 'irinery/pocketwiki' };
-function requireHostedMac() {
+export function requireHostedMac() {
   if (process.platform !== 'darwin' || process.arch !== 'arm64' || process.geteuid() === 0 ||
       Object.entries(hostedEnv).some(([key, value]) => process.env[key] !== value)) throw new Error();
 }
@@ -129,6 +129,8 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
         activation_checked: published !== undefined, cross_uid: published !== undefined },
       historical_delivery: { separate_user_data: true, question_bound: true, system_unchanged: true, redirects_denied: true,
         single_use: true, destination_bound: true, expires_after_handoff: true, middleware_requires_strict_output: true },
+      guarded_snapshot: { clients:['js','swift'], boundary:101, pages:[50,50,1], replayed:3,
+        applied:1, final_notes:102, fresh_pages:[50,50,2], exact_inventory:true },
       guarded_projection: { pages: 2, boundary: 2, applied: 2, final_notes: 3, revision: 4,
         edited_note_revision: 2, clients: ['js', 'swift'], revoked_read_denied: true, separate_principals: true },
       authorized_writes: writeCases, kernel_project_read: recallCases, bound_descriptor: descriptorCases, journal_stage: captureCases,
@@ -218,6 +220,7 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
       'internal/harnessdiagnosticstest': ['TestMiddlewarePinRejectsInvalidImmutableMode',
         'TestMiddlewarePinImmutableRejectsLocalOwnerFile'],
       'internal/harnessauth': ['TestHealthHostWithPrivateMiddleware', 'TestHealthHostWithPrivateMiddleware/R1Client',
+      'TestHealthHostWithPrivateMiddleware/R1Inventory',
       'TestHealthHostWithPrivateMiddleware/VersionNegotiation', 'TestDiagnosticsR1Server', 'TestDiagnosticsPicker', 'TestDiagnosticsExportWire', 'TestDiagnosticsExportRecoversLostACK'],
       'internal/harnessdiagnostics':['TestSnapshotQueryPrivateHTTP',
         ...['closed_input', 'closed_input/run_denied', 'closed_input/null_run', 'closed_input/duplicate',
@@ -238,6 +241,8 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
       export_command: { accepted: 202, duplicate: 200, receipt_and_result: true, effects: 1, rejected_revision: 409, foreign_denied: true, revoked_denied: true },
       snapshot_query: { private_http: true, saved_preview: true, unauthorized_run: 403, null_run: 400, revoked_during_request: true },
       r1_stream: { authenticated_sse:true, watcher_before_mutation:true, replay_deduplicated:true, revoked_stream_closed:true },
+      r1_inventory: { boundary:101, pages:[100,1], final_seq:103, revision:4, applied:1, fresh_equal:true,
+        preview_count:100, truncated:true, foreign_cursor_denied:true, revoked_cache_discarded:true },
       r1_client: { pages: 2, boundary: 2, scanned: 4, applied: 1, foreign_cursor_denied: true, revoked: true } },
     missing: ['negotiated_log_export', 'run_authorization', 'public_registration', 'production_provisioning'] };
 }

@@ -82,7 +82,7 @@ export const writeCases = Object.freeze([
 ]);
 
 export const requiredRecallTests = Object.freeze([
-  ...writeCases,
+  ...writeCases, 'TestAuthorizedNotesProjection101',
   'TestProjectPromptRejectsInvalidQuestionsBeforeIO', 'TestProjectHistoryRejectsAmbiguousOrPersonalData',
   'TestProjectPromptTruncatesOnlyWholeHits',
   'TestProjectNotesAuthority', 'TestProjectNotesAuthority/requires_both_scopes', 'TestProjectNotesAuthority/pinned_actor_and_aggregate',
