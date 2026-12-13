@@ -1,0 +1,38 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DiagnosticsR1Projection } from '../../../src/harness/diagnostics/r1-projection.mjs';
+
+const auth = () => ({principal_id:'11111111-1111-4111-8111-111111111111',environment_id:'22222222-2222-4222-8222-222222222222'});
+const snap = '33333333-3333-4333-8333-333333333333', cursor = 'cursor-1';
+const runtime = {component_id:'runtime',state:'ready',code:'OK'};
+const bridge = {component_id:'bridge',state:'unavailable',code:'AUTH_INVALID'};
+const page = (components, more={}) => ({module:'diagnostics',data:{snapshot_id:snap,revision:3,as_of_seq:8,components,...more}});
+const event = () => ({protocol_major:1,event_id:'44444444-4444-4444-8444-444444444444',environment_id:auth().environment_id,seq:10,committed_at_ms:1,module:'diagnostics',delivery:'inline',payload:{entity_type:'ComponentHealth',entity_key:'"runtime"',change:'upsert',value:{component_id:'runtime',state:'degraded',code:'DEGRADED'}}});
+
+test('R1 preserva snapshot durante paginação e deduplica evento posterior', () => {
+  const scope=auth(), p=new DiagnosticsR1Projection(scope);
+  p.begin(page([runtime],{next_cursor:cursor}),scope);
+  const batch={after_seq:8,scanned_seq:10,events:[event()]};
+  p.applyBatch(batch,scope); p.applyBatch(batch,scope);
+  assert.deepEqual(p.read(scope).components,[]);
+  p.append(page([bridge]),cursor,scope);
+  assert.deepEqual(p.read(scope),{revision:3,seq:10,components:[bridge,{component_id:'runtime',state:'degraded',code:'DEGRADED'}]});
+  p.applyBatch(batch,scope);assert.equal(p.read(scope).seq,10);
+});
+
+test('recusa envelopes R1 divergentes sem mudar cache confirmado', () => {
+  const scope=auth(),p=new DiagnosticsR1Projection(scope);p.begin(page([runtime]),scope);const before=p.read(scope);
+  for(const bad of [
+    {...event(),environment_id:'55555555-5555-4555-8555-555555555555'},
+    {...event(),thread_id:'55555555-5555-4555-8555-555555555555'},
+    {...event(),delivery:'reference',payload:undefined,payload_ref:'55555555-5555-4555-8555-555555555555'},
+    {...event(),payload:{entity_type:'ComponentHealth',entity_key:'"runtime"',change:'delete'}},
+    {...event(),payload:{...event().payload,entity_key:'"bridge"'}},
+    {...event(),payload:{...event().payload,value:{...runtime,code:'secret'}}},
+    {...event(),extra:'secret'}
+  ]) {assert.throws(()=>p.applyBatch({after_seq:8,scanned_seq:10,events:[bad]},scope));assert.deepEqual(p.read(scope),before);}
+  assert.throws(()=>p.begin({...page([runtime]),extra:true},scope));
+  assert.throws(()=>p.begin({...page([runtime]),module:'permissions'},scope));
+  assert.throws(()=>p.begin(page([runtime],{next_cursor:null}),scope));
+  assert.throws(()=>p.read({...scope}));assert.deepEqual(p.read(scope),before);
+});
