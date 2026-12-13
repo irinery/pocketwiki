@@ -9,9 +9,11 @@ export async function assertMemoryHost() {
     requireHostedMac();
     const parent = process.env.PK_RECALL_IMMUTABLE_PARENT;
     if (!/^\/private\/tmp\/nh-recall\.[a-zA-Z0-9]{8}\/published$/.test(parent) || await realpath(parent) !== parent) throw new Error();
+    const outer = await lstat(path.dirname(parent));
+    if (!outer.isDirectory() || outer.uid !== process.geteuid() || (outer.mode & 0o7777) !== 0o700) throw new Error();
     for (const directory of [parent, path.join(parent,'a'), path.join(parent,'b')]) {
       const info = await lstat(directory);
-      if (!info.isDirectory() || info.uid !== 0 || info.gid !== process.getegid() || (info.mode & 0o7777) !== 0o550) throw new Error();
+      if (!info.isDirectory() || info.dev !== outer.dev || info.uid !== 0 || info.gid !== process.getegid() || (info.mode & 0o7777) !== 0o550) throw new Error();
     }
   } catch {
     throw Object.assign(new Error('SERVICE-0013 exige macOS hospedado com leitura imutável entre UIDs'), {exitCode:2});
