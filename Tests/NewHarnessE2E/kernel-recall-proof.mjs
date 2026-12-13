@@ -5,6 +5,10 @@ import path from 'node:path';
 // The cross-process reader needs just these tracked blobs. Never run an
 // ignored helper or give it the rest of the checkout in its working tree.
 const sources = [
+  'Tests/Harness/memory/capture-materializer.mjs',
+  'Tests/Harness/memory/CaptureJournalWorker.swift',
+  'Tests/Harness/memory/CaptureJournalWorkerTests.swift',
+  'Sources/PocketWikiMac/Services/PocketMemoryStore.swift',
   'Tests/Harness/memory/kernel-recall-worker.mjs',
   'src/harness/memory/service.mjs',
   'src/harness/memory/trusted-session-reader.c',
@@ -27,7 +31,26 @@ export const captureCases = Object.freeze([
   'RejectsAssociationABA', 'SurvivesRestartWithoutReplay', 'RestartBlocksClaimBeforeFile', 'RejectsObjectSwap'
 ]);
 
+export const captureFileCases = Object.freeze([
+  'resume', 'interrupted', 'session_link', 'hard_link', 'captures_swap', 'unexpected_file',
+  'substituted_journal', 'invalid_output', 'missing_after_archive'
+]);
+
+export const captureReplayCases = Object.freeze(['js/lost_ack', 'js/before_receipt', 'swift/lost_ack', 'swift/before_receipt']);
+export const reconcileCases = Object.freeze([
+  'pending_journal', 'revoked', 'association_aba', 'stale_generation', 'changed_session', 'missing_ledger', 'canceled_verification'
+]);
+const settlementCases = [
+  'revoked_write', 'association_aba', 'wrong_descriptor', 'command_conflict', 'effect_divergence', 'journal_divergence',
+  'legacy_stage', 'unsettled_restart', 'cancelled_apply'
+];
+
 export const requiredRecallTests = Object.freeze([
+  'TestCaptureFilesAnchored', ...captureFileCases.map(part => 'TestCaptureFilesAnchored/' + part),
+  'TestCaptureProcessReplay', ...captureReplayCases.map(part => 'TestCaptureProcessReplay/' + part),
+  'TestCaptureReconcileRefuses', ...reconcileCases.map(part => 'TestCaptureReconcileRefuses/' + part),
+  ...settlementCases.map(part => 'TestCaptureSettlementRejectsRevokedOrDivergent/' + part),
+  'TestCaptureSettlementReplaysAfterLostAck', 'TestCaptureSettlementRejectsRevokedOrDivergent',
   ...captureCases.map(name => 'TestCaptureJournalCandidate' + name),
   'TestInheritedProjectRecall', ...recallCases.map(part => 'TestInheritedProjectRecall/' + part),
   'TestDescriptorBoundProjectRecall', ...descriptorCases.map(part => 'TestDescriptorBoundProjectRecall/' + part),

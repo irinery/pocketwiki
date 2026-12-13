@@ -308,7 +308,17 @@ Em 0007, o host provisiona os três diretórios em uma única transação e ret�
 
 ### Escopo das provas de decisão e memória
 
-Em 0013, `journal_stage` exige quatro testes no Kernel. O primeiro journal de uma área de projeto vazia usa duas concessões de escrita e um descritor retido. O Kernel registra a intenção com o hash do comando e o do journal antes da criação exclusiva do arquivo. A revogação, a troca da associação ou do diretório e a reabertura com intenção pendente bloqueiam a continuação. Essa reserva é privada. Os escritores JS e Swift ainda precisam concluir a aplicação e a recuperação sob a mesma autoridade.
+Em 0013, `journal_stage` exige quatro testes no Kernel. O primeiro journal de uma área de projeto vazia usa duas concessões de escrita e um descritor retido. O Kernel registra a intenção com o hash do comando e o do journal antes da criação exclusiva do arquivo. A revogação, a troca da associação ou do diretório e a reabertura com intenção pendente bloqueiam a continuação. Essa reserva permanece isolada do caminho com confirmação.
+
+A prova privada com ledger v2 inicia outro namespace vazio para cada combinação de escritor e interrupção. O Kernel reserva o comando e o efeito antes de criar o journal. O worker JS ou Swift calcula as sessões usando o mesmo redutor da captura local. O Kernel valida o lote completo e cria os arquivos com exclusividade. A prova exige os seguintes resultados.
+
+| Observação | Verificação |
+| --- | --- |
+| `capture_files` | Escrita por descritor, interrupção entre arquivos e recusas de substituição, links, objetos inesperados e saídas inválidas |
+| `committed_replay` | JS e Swift em processos separados, com a mesma revisão de código. Após perda do ACK, mesmos IDs e uma única mensagem. Após falha no commit do recibo, confirmação só depois de conferir em disco o resultado completo |
+| `reconciliation_denials` | Intenção incompleta, credencial revogada, troca da associação, geração divergente, sessão adulterada, ledger local ausente e cancelamento mantêm o recibo pendente |
+
+A [decisão privada de reconciliação](../../../Tests/Harness/memory/RECOVERY-CONTRACT.md) restringe a confirmação ao primeiro lote concluído. A prova de projeção usa um cliente JS privado com cache vazio, mantém as páginas incompletas fora da leitura e aplica o evento repetido uma vez. A exportação aprovada, o transporte de produto, a paridade completa, a continuação de lotes interrompidos e o uso com escritores concorrentes permanecem pendentes.
 
 Em 0006, `local_snapshot` mede o fluxo anterior sem receipt. A prova `decision` usa o novo host com o ledger e a escrita no stream global da thread. O teste disputa uma aprovação e uma negação, confirma apenas uma delas, depois exercita uma aprovação e uma negação em solicitações independentes. O total esperado é de três receipts, três eventos de decisão na thread e zero eventos de receipt no ambiente. A consulta após reabrir o banco e a autoridade precisa do comando original e de uma credencial de aprovação vigente. O teste também força falha de gravação do receipt e verifica rollback. Nenhum callback é executado. A paginação local continua separada da sequência global.
 

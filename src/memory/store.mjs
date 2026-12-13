@@ -255,6 +255,105 @@ function scopedEventIndex(record) {
   return { positions, conflicts };
 }
 
+// Build the exact session writes before any journal or session is persisted.
+async function reduceCaptureRecords(events, now, scoped, loadSession) {
+  const records = new Map();
+  const scopedIndexes = scoped ? new Map() : null;
+  const changed = new Set();
+  const acceptedKeys = [];
+  for (const item of events) {
+    let record = records.get(item.session_id);
+    if (!record) {
+      record = loadSession ? await loadSession(item.session_id) : undefined;
+      if (record === undefined) {
+        record = { schema_version:1, id:item.session_id, created_at:now, updated_at:now, messages:[], events:[] };
+      }
+      if (record.id !== item.session_id || !Array.isArray(record.events) || !Array.isArray(record.messages)) {
+        throw new Error('invalid_session_record');
+      }
+      records.set(item.session_id, record);
+      if (scopedIndexes) scopedIndexes.set(item.session_id, scopedEventIndex(record));
+    }
+    const index = scopedIndexes?.get(item.session_id);
+    const existingIndex = index ? (index.positions.get(item.ingest_key) ?? -1)
+      : record.events.findIndex(event => event.ingest_key === item.ingest_key);
+    if (existingIndex >= 0) {
+      const existing = record.events[existingIndex];
+      if (index && (index.conflicts.has(item.ingest_key) || !isDeepStrictEqual(scopedEventPayload(existing), scopedEventPayload(item)))) {
+        throw memoryError('ERR_CONFLICT', 'Memory ingest key already has different content');
+      }
+      if (item.sequence && !existing.sequence) {
+        changed.add(item.session_id);
+        record.events[existingIndex] = { ...existing, sequence:item.sequence };
+        record.updated_at = now;
+      }
+      acceptedKeys.push(item.ingest_key);
+      continue;
+    }
+    if (record.events.length >= 5000) throw new Error('memory_session_full');
+    changed.add(item.session_id);
+    index?.positions.set(item.ingest_key, record.events.length);
+    record.events.push({ ...item, created_at:now });
+    const content = item.event === 'user-prompt-submit' ? item.prompt
+      : item.event === 'assistant-response' ? item.message : null;
+    if (content) record.messages.push({
+      role:item.event === 'user-prompt-submit' ? 'user' : 'assistant',
+      content, created_at:now, provider_id:item.provider_id, model_id:item.model_id
+    });
+    record.updated_at = now;
+    acceptedKeys.push(item.ingest_key);
+  }
+  // Validate the full batch before persisting an intent. Replace each parsed
+  // record with its exact on-disk representation as we go.
+  const writes = scopedIndexes ? changed : new Set(records.keys());
+  for (const id of writes) records.set(id, encodeSession(records.get(id)));
+  return { records, writes, acceptedKeys };
+}
+
+function captureObject(value, fields) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) &&
+    Object.keys(value).length === fields.length && fields.every(key => Object.hasOwn(value, key));
+}
+
+// Private host worker input only: a checked first batch with an empty starting
+// state. No session loader, journal handling, or filesystem access is provided.
+export async function materializeInitialCapture(journal, timestamp) {
+  const invalid = () => new Error('invalid initial capture journal');
+  if (typeof timestamp !== 'string' || timestamp.length !== 24 ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(timestamp) ||
+      !Number.isFinite(Date.parse(timestamp)) || new Date(timestamp).toISOString() !== timestamp ||
+      !captureObject(journal, ['events', 'ledger']) || !captureObject(journal.ledger, ['sequence', 'accepted_keys']) ||
+      !Array.isArray(journal.events) || journal.events.length < 1 || journal.events.length > 32) throw invalid();
+
+  const { accepted_keys, sequence } = journal.ledger;
+  if (!accepted_keys || typeof accepted_keys !== 'object' || Array.isArray(accepted_keys) ||
+      !Number.isSafeInteger(sequence) || sequence < 1 || sequence > journal.events.length ||
+      Object.keys(accepted_keys).length !== sequence) throw invalid();
+
+  const assigned = new Map();
+  const fields = ['event', 'session_id', 'ingest_key', 'provider_id', 'model_id', 'sequence'];
+  for (const event of journal.events) {
+    const text = event?.event === 'user-prompt-submit' ? 'prompt' : event?.event === 'assistant-response' ? 'message' : null;
+    if (!captureObject(event, text ? [...fields, text] : fields) ||
+        typeof event.session_id !== 'string' || event.session_id.length !== 36 || !CANONICAL_UUID.test(event.session_id) ||
+        typeof event.ingest_key !== 'string' || !KEY.test(event.ingest_key) || /[^A-Za-z0-9_-]/.test(event.ingest_key) ||
+        (text !== null && typeof event[text] !== 'string') ||
+        ![event.provider_id, event.model_id].every(value => value === null || typeof value === 'string')) {
+      throw invalid();
+    }
+    const key = `${event.session_id}:${event.ingest_key}`;
+    const expected = assigned.get(key) ?? assigned.size + 1;
+    if (event.sequence !== expected || !Object.hasOwn(accepted_keys, key) || accepted_keys[key] !== expected) throw invalid();
+    assigned.set(key, expected);
+  }
+  if (assigned.size !== sequence) throw invalid();
+
+  const prepared = validateMemoryEvents(journal.events, { unicodeScalars:true })
+    .map((event, index) => ({ ...event, sequence:journal.events[index].sequence }));
+  const { records } = await reduceCaptureRecords(prepared, timestamp, true);
+  return records;
+}
+
 export async function rankMemoryRecall(question, candidates, { maxCharacters, limit, unicodeScalars, note = '', check }) {
   const terms = words(question);
   const overlap = terms.reduce((max, term) => Math.max(max, term.length - 1), 0);
@@ -664,60 +763,13 @@ export class PocketMemoryStore {
   }
 
   async #capture(events, writeIntent) {
-    const records = new Map();
-    const scopedIndexes = writeIntent ? new Map() : null;
-    const changed = new Set();
-    const acceptedKeys = [];
     const now = new Date().toISOString();
-    for (const item of events) {
-      let record = records.get(item.session_id);
-      if (!record) {
-        const filename = path.join(this.captureRoot, `session-${item.session_id}.json`);
-        try {
-          record = await readSessionFile(filename);
-        } catch (error) {
-          if (error.code !== 'ENOENT') throw error;
-          record = { schema_version:1, id:item.session_id, created_at:now, updated_at:now, messages:[], events:[] };
-        }
-        if (record.id !== item.session_id || !Array.isArray(record.events) || !Array.isArray(record.messages)) {
-          throw new Error('invalid_session_record');
-        }
-        records.set(item.session_id, record);
-        if (scopedIndexes) scopedIndexes.set(item.session_id, scopedEventIndex(record));
+    const { records, writes, acceptedKeys } = await reduceCaptureRecords(events, now, Boolean(writeIntent), async id => {
+      try { return await readSessionFile(path.join(this.captureRoot, `session-${id}.json`)); }
+      catch (error) {
+        if (error.code !== 'ENOENT') throw error;
       }
-      const index = scopedIndexes?.get(item.session_id);
-      const existingIndex = index ? (index.positions.get(item.ingest_key) ?? -1)
-        : record.events.findIndex(event => event.ingest_key === item.ingest_key);
-      if (existingIndex >= 0) {
-        const existing = record.events[existingIndex];
-        if (index && (index.conflicts.has(item.ingest_key) || !isDeepStrictEqual(scopedEventPayload(existing), scopedEventPayload(item)))) {
-          throw memoryError('ERR_CONFLICT', 'Memory ingest key already has different content');
-        }
-        if (item.sequence && !existing.sequence) {
-          changed.add(item.session_id);
-          record.events[existingIndex] = { ...existing, sequence:item.sequence };
-          record.updated_at = now;
-        }
-        acceptedKeys.push(item.ingest_key);
-        continue;
-      }
-      if (record.events.length >= 5000) throw new Error('memory_session_full');
-      changed.add(item.session_id);
-      index?.positions.set(item.ingest_key, record.events.length);
-      record.events.push({ ...item, created_at:now });
-      const content = item.event === 'user-prompt-submit' ? item.prompt
-        : item.event === 'assistant-response' ? item.message : null;
-      if (content) record.messages.push({
-        role:item.event === 'user-prompt-submit' ? 'user' : 'assistant',
-        content, created_at:now, provider_id:item.provider_id, model_id:item.model_id
-      });
-      record.updated_at = now;
-      acceptedKeys.push(item.ingest_key);
-    }
-    // Validate the full batch before persisting an intent. Replace each parsed
-    // record with its exact on-disk representation as we go.
-    const writes = scopedIndexes ? changed : new Set(records.keys());
-    for (const id of writes) records.set(id, encodeSession(records.get(id)));
+    });
     await writeIntent?.(writes.size > 0);
     for (const id of writes) {
       await this.#writeAtomic(path.join(this.captureRoot, `session-${id}.json`), records.get(id));

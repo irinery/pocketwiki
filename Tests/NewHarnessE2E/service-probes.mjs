@@ -11,7 +11,7 @@ import { exportGitSnapshot } from './git-snapshot.mjs';
 import { isolatedEnvironment } from './isolated-environment.mjs';
 import { runWithinDeadline } from './deadline-sync.mjs';
 import { verifyGoTests, verifyProviderClients } from './probe-go.mjs';
-import { prepareRecallSources, recallCases, descriptorCases, captureCases, requiredRecallTests } from './kernel-recall-proof.mjs';
+import { prepareRecallSources, recallCases, descriptorCases, captureCases, captureFileCases, captureReplayCases, reconcileCases, requiredRecallTests } from './kernel-recall-proof.mjs';
 import { runMemoryServiceProof } from './memory-service.mjs';
 import { observeDiagnostics } from './diagnostics-probe.mjs';
 
@@ -41,9 +41,23 @@ async function probe(scenario, home, identity, kernelRoot, authRoot) {
     const { checks, additional, missing } = await runMemoryServiceProof({ workDir: path.join(home, 'memory'), deadline, seed });
     step = 'autorização e associação do Kernel com leitura por descritor';
     const wiki = await prepareRecallSources(root, identity.pocketwiki_sha, path.join(home, 'wiki'), deadline);
+    step = 'compilação e validação do redutor Swift de memória';
+    const swift = path.join(home, 'capture-worker');
+    const validation = path.join(home, 'capture-checks');
+    for (const [command, args] of [
+      ['swiftc', ['-swift-version', '6', 'Sources/PocketWikiMac/Services/PocketMemoryStore.swift',
+        'Tests/Harness/memory/CaptureJournalWorker.swift', '-o', swift]],
+      ['swiftc', ['-swift-version', '6', '-parse-as-library', 'Tests/Harness/memory/CaptureJournalWorkerTests.swift', '-o', validation]],
+      [validation, [swift]]
+    ]) {
+      const result = await runWithinDeadline(command, args, { cwd: wiki, env: buildEnv, maxBuffer: 1024 * 1024 }, deadline);
+      if (result.status !== 0) throw new Error();
+    }
+    step = 'leitura por descritor, gravação e replay com reinício do Kernel';
     await tests({ 'internal/harnessmemory': requiredRecallTests },
-      { PK_WIKI_DIR: wiki }, ['-tags', 'nhmemory']);
-    return { observations: { checks, additional, kernel_project_read: recallCases, bound_descriptor: descriptorCases, journal_stage: captureCases },
+      { PK_WIKI_DIR: wiki, PK_CAPTURE_SWIFT: swift }, ['-tags', 'nhmemory']);
+    return { observations: { checks, additional, kernel_project_read: recallCases, bound_descriptor: descriptorCases, journal_stage: captureCases,
+      capture_files: captureFileCases, committed_replay: captureReplayCases, reconciliation_denials: reconcileCases },
       missing: missing.map(item => item === 'kernel_authorization_and_association' ? 'production_binding_and_capture_authority' : item) };
   }
   step = 'build offline do MiddlewareAuth';

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateAgainst } from '../../src/harness/contracts/validate.mjs';
+import { PrivateMemoryProjection } from '../../src/harness/memory/private-projection.mjs';
 import { memoryProofIdentities, memoryProofNamespace } from '../Harness/memory/service-proof-fixture.mjs';
 import { DEFAULT_FIXTURE_SEED, fixtureUUID } from '../Harness/runtime/fixture-identities.mjs';
 
@@ -196,6 +197,8 @@ async function executeProof(workDir, deadline, seed) {
   assert.deepEqual((await recall('a', 'discoverylegacy')).result.hits, []);
   assert.deepEqual(await result('a', 'mapLegacy', { namespace:ns('a'), legacy_session_id:legacy }), { mapped:true, session_id:legacy });
   assert.equal((await recall('a', 'discoverylegacy')).result.hits[0].session_id, legacy);
+  assert.deepEqual((await recall('b', 'discoverylegacy')).result.hits, []);
+  assert.equal((await recall('b', 'discoverylegacy', 'a')).code, 'ERR_SCOPE');
   assert.equal((await call('b', 'mapLegacy', { namespace:ns('b'), legacy_session_id:legacy })).code, 'ERR_CONFLICT');
   assert.equal(await readFile(unassigned, 'utf8'), legacyRecord);
 
@@ -219,37 +222,42 @@ async function executeProof(workDir, deadline, seed) {
   await result('a2', 'notePut', note('a2', 'nota 2'));
   await result('a3', 'notePut', note('a3', 'nota 3'));
   const namespace = ns('project');
+  const clientScope = { ...identities.project };
+  const projection = new PrivateMemoryProjection(clientScope);
   const first = await result('project', 'snapshot', { namespace, page_size:1 });
+  projection.begin(first, clientScope);
   const [second] = await finishConcurrent([
     result('project', 'snapshot', { namespace, cursor:first.next_cursor }),
     result('a4', 'notePut', note('a4', 'nota posterior'))
   ]);
-  const third = await result('project', 'snapshot', { namespace, cursor:second.next_cursor });
-  const pages = [first, second, third];
-  assert.ok(pages.every(page => validateAgainst('memoryFeatureSnapshot', page).valid && page.notes.length === 1 &&
-    page.snapshot_id === first.snapshot_id && page.as_of_seq === first.as_of_seq));
-  assert.equal(third.next_cursor, undefined);
-  const projected = new Map(pages.flatMap(page => page.notes).map(item => [item.namespace.thread_id, item]));
-  assert.deepEqual([...projected.keys()].sort(), ['a', 'a2', 'a3'].map(actor => ns(actor).thread_id).sort());
-  assert.equal(projected.get(ns('a').thread_id).content, winner.content);
-
   const request = { namespace, after_seq:first.as_of_seq };
   const changed = await result('project', 'eventsSince', request);
   assert.deepEqual(changed, await result('project', 'eventsSince', request));
   assert.equal(changed.length, 1);
   assert.equal(changed[0].sequence, first.as_of_seq + 1);
   assert.equal(changed[0].value.namespace.thread_id, ns('a4').thread_id);
-  let after = first.as_of_seq;
-  let applied = 0;
-  for (const event of [...changed, ...changed]) {
-    if (event.sequence <= after) continue;
-    projected.set(event.value.namespace.thread_id, event.value);
-    after = event.sequence;
-    applied++;
-  }
-  assert.equal(applied, 1);
+  const replayBatch = { after_seq:first.as_of_seq, events:changed };
+  projection.applyBatch(replayBatch, clientScope);
+  projection.applyBatch(replayBatch, clientScope);
+  assert.deepEqual(projection.read(clientScope).notes, []);
+  projection.append(second, first.next_cursor, clientScope);
+  const third = await result('project', 'snapshot', { namespace, cursor:second.next_cursor });
+  projection.append(third, second.next_cursor, clientScope);
+  const pages = [first,second,third];
+  assert.ok(pages.every(page => validateAgainst('memoryFeatureSnapshot', page).valid && page.notes.length === 1 &&
+    page.snapshot_id === first.snapshot_id && page.as_of_seq === first.as_of_seq));
+  assert.equal(third.next_cursor, undefined);
+  const after = projection.read(clientScope);
+  assert.equal(after.seq, changed[0].sequence);
+  const projected = new Map(after.notes.map(item => [item.namespace.thread_id,item]));
+  assert.deepEqual([...projected.keys()].sort(), ['a', 'a2', 'a3','a4'].map(actor => ns(actor).thread_id).sort());
+  assert.equal(projected.get(ns('a').thread_id).content, winner.content);
+  projection.applyBatch(replayBatch,clientScope);
+  assert.deepEqual(projection.read(clientScope),after);
+  assert.throws(() => projection.read({...clientScope,project_id:ns('b').project_id}));
   const fresh = await result('project', 'snapshot', { namespace });
   assert.deepEqual(projected, new Map(fresh.notes.map(item => [item.namespace.thread_id, item])));
+  const applied = after.seq - first.as_of_seq;
 
   const interrupted = batch('interrupted', 'interruptedfixture');
   assert.deepEqual(await invoke(root, reader, env, seed, deadline, {

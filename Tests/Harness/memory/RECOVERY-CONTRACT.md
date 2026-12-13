@@ -13,3 +13,17 @@ Os arquivos de memória e o ledger Kernel estão em transações distintas. É n
 A mitigação dos stores separa commit ativo e recovery: após persistir uma nova intenção, a própria chamada aplica somente o objeto que preparou em memória. Métodos privados de commit não leem payload ou identidade do journal. Um journal encontrado no início de uma operação, inclusive `null`, JSON inválido, symlink ou envelope com principal/receipt declarados, retorna `ERR_MEMORY_UNAVAILABLE` em JS ou `PocketMemoryStoreError.unavailable` em Swift. Uma nova instância ou outro principal não libera replay. Nenhuma callback, flag ou boolean habilita recovery. Se uma falha deixar a intenção persistida, o namespace fica indisponível até existir reconciliação autoritativa; não apagar o arquivo para fingir sucesso.
 
 Os testes com SIGKILL agora verificam preservação do journal e ausência de replay, mantendo testes positivos de commit ativo, reabertura sem pendências, CAS, deduplicação e interoperabilidade. Isso é contenção da falha, não implementação do vínculo principal/receipt nem AUTH-REAL. A autorização da chamada ativa e a revogação durante seu I/O continuam com os bloqueios de integração descritos acima.
+
+## Decisão de integração privada para #81 e #82
+
+A proposta de envelope acima continua sem aprovação. O teste com o Kernel utiliza o journal de captura existente e mantém os vínculos de autoridade no SQLite do host. O escopo é o primeiro lote de um diretório vazio de projeto, com escritor exclusivo e artefatos de confiança. O host autentica o mesmo principal e ambiente com duas concessões vivas de `memory.write` e exige o dono da thread, a associação ao projeto e a mesma geração. A abertura dos diretórios e a exclusão de outros escritores são responsabilidade do provisionador.
+
+O host reserva comando, recibo, efeito, geração e timestamp antes de criar a intenção. A validação do comando define as chaves e a ordem. O redutor JS ou Swift só recebe a intenção em memória e o instante fixado. O Kernel valida mensagens, metadados, eventos e timestamps, limita os dados a 2 MiB por quadro e cria as sessões e `.memory-receipts.json` por descritor. Após sincronizar os arquivos e diretórios, arquiva a intenção como `.capture-applied.json` por rename exclusivo e confirma o efeito no ledger. O arquivo contém texto privado. Deve ficar dentro do namespace e fora das evidências.
+
+| Ponto de interrupção | Decisão |
+| --- | --- |
+| Reserva sem intenção, intenção incompleta ou sessão parcialmente escrita | Preservar a pendência. Nenhum reenvio recupera a autorização de escrita anterior. |
+| Arquivos completos e intenção arquivada, sem commit do recibo | O mesmo principal reenvia o comando. Com novos grants válidos, `ReconcileApplied` verifica o efeito pendente, o vínculo, o diretório, a geração e todos os bytes esperados. Pode concluir apenas o recibo. |
+| Recibo confirmado e resposta perdida | O reenvio confere o histórico e o journal arquivado. Retorna os mesmos IDs e chaves sem chamar o redutor. O recibo atesta o resultado registrado na época. |
+
+Uma nova credencial nunca restaura uma operação de escrita interrompida. O verificador local de envelope continua sem autoridade. O caminho separado `Stage` não produz um efeito recuperável. Nenhuma rota de produção foi instalada. Os stores independentes continuam recusando journals encontrados na abertura. O teste de interrupção entre arquivos exercita o escritor isolado. A retomada de um lote parcial após perda do processo continua bloqueada.

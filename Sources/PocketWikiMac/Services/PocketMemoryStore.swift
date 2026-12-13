@@ -842,6 +842,35 @@ actor PocketMemoryStore {
         return true
     }
 
+    // Shared by the active capture path and the private, in-memory parity worker.
+    static func reduceCaptureRecord(_ record: inout [String: Any], stored incoming: [String: Any], now: String, scoped: Bool) throws -> Bool {
+        guard let id = incoming["session_id"] as? String, let key = incoming["ingest_key"] as? String,
+              let event = incoming["event"] as? String, record["id"] as? String == id,
+              var savedEvents = record["events"] as? [[String: Any]],
+              var messages = record["messages"] as? [[String: Any]] else { throw PocketMemoryStoreError.invalidRecord }
+        var stored = incoming
+        if let index = savedEvents.firstIndex(where: { $0["ingest_key"] as? String == key }) {
+            if scoped && savedEvents[index...].contains(where: { $0["ingest_key"] as? String == key && !sameScopedCaptureContent($0, stored, sessionID: id) }) {
+                throw PocketMemoryStoreError.revisionConflict(0)
+            }
+            if savedEvents[index]["sequence"] == nil {
+                savedEvents[index]["sequence"] = stored["sequence"]
+                record["events"] = savedEvents; record["updated_at"] = now
+                return true
+            }
+            return false
+        }
+        guard savedEvents.count < 5_000 else { throw PocketMemoryStoreError.invalidRecord }
+        stored["created_at"] = now; savedEvents.append(stored)
+        let content = event == "user-prompt-submit" ? stored["prompt"] as? String : event == "assistant-response" ? stored["message"] as? String : nil
+        if let content {
+            messages.append(["role": event == "user-prompt-submit" ? "user" : "assistant", "content": content, "created_at": now,
+                             "provider_id": stored["provider_id"] ?? NSNull(), "model_id": stored["model_id"] ?? NSNull()])
+        }
+        record["events"] = savedEvents; record["messages"] = messages; record["updated_at"] = now
+        return true
+    }
+
     private func captureUnlocked(_ events: [PocketMemoryIncomingEvent], scoped: Bool = false) throws -> [String] {
         guard (1...32).contains(events.count) else { throw PocketMemoryStoreError.invalidInput }
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -886,9 +915,6 @@ actor PocketMemoryStore {
                 "schema_version": 1, "id": id, "created_at": now, "updated_at": now,
                 "messages": [], "events": []
             ]
-            guard record["id"] as? String == id,
-                  var savedEvents = record["events"] as? [[String: Any]],
-                  var messages = record["messages"] as? [[String: Any]] else { throw PocketMemoryStoreError.invalidRecord }
             var stored: [String: Any] = [
                 "event": item.event, "session_id": id, "ingest_key": item.ingestKey,
                 "sequence": assignedSequence,
@@ -901,38 +927,7 @@ actor PocketMemoryStore {
                 guard assignedSequence > 0, assignedSequence <= sequence else { throw PocketMemoryStoreError.invalidRecord }
                 prepared.append(stored)
             }
-            if let existingIndex = savedEvents.firstIndex(where: { $0["ingest_key"] as? String == item.ingestKey }) {
-                if scoped && savedEvents[existingIndex...].contains(where: {
-                    $0["ingest_key"] as? String == item.ingestKey && !Self.sameScopedCaptureContent($0, stored, sessionID: id)
-                }) {
-                    throw PocketMemoryStoreError.revisionConflict(0)
-                }
-                if savedEvents[existingIndex]["sequence"] == nil {
-                    savedEvents[existingIndex]["sequence"] = assignedSequence
-                    record["events"] = savedEvents
-                    record["updated_at"] = now
-                    changedSessions.insert(id)
-                }
-                accepted.append(item.ingestKey)
-                records[id] = record
-                continue
-            }
-            guard savedEvents.count < 5_000 else { throw PocketMemoryStoreError.invalidRecord }
-            stored["created_at"] = now
-            savedEvents.append(stored)
-            let content = item.event == "user-prompt-submit" ? item.prompt : item.event == "assistant-response" ? item.message : nil
-            if let content {
-                messages.append([
-                    "role": item.event == "user-prompt-submit" ? "user" : "assistant",
-                    "content": content, "created_at": now,
-                    "provider_id": item.providerID.map { String($0.prefix(120)) } ?? NSNull(),
-                    "model_id": item.modelID.map { String($0.prefix(120)) } ?? NSNull()
-                ])
-            }
-            record["events"] = savedEvents
-            record["messages"] = messages
-            record["updated_at"] = now
-            changedSessions.insert(id)
+            if try Self.reduceCaptureRecord(&record, stored: stored, now: now, scoped: scoped) { changedSessions.insert(id) }
             records[id] = record
             accepted.append(item.ingestKey)
         }
