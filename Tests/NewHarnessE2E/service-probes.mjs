@@ -10,7 +10,7 @@ import { readDependencyPins } from './dependency-pins.mjs';
 import { exportGitSnapshot } from './git-snapshot.mjs';
 import { isolatedEnvironment } from './isolated-environment.mjs';
 import { runWithinDeadline } from './deadline-sync.mjs';
-import { fitsProviderSocket, checkProviderOutput, verifyGoTests, verifyProviderClients, verifyLostAck } from './probe-go.mjs';
+import { goFailureCategory, fitsProviderSocket, checkProviderOutput, verifyGoTests, verifyProviderClients, verifyLostAck } from './probe-go.mjs';
 import { prepareDiagnosticsSources, prepareRecallSources, recallCases, descriptorCases, writeCases, captureCases, captureFileCases, captureReplayCases, reconcileCases, requiredRecallTests } from './kernel-recall-proof.mjs';
 import { runMemoryProjectionProcessProof } from '../Harness/memory/projection-process-proof.mjs';
 import { runMemoryServiceProof } from './memory-service.mjs';
@@ -20,6 +20,9 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 const scenarios = ['SERVICE-0003', 'SERVICE-0013', 'SERVICE-0016'];
 const binaryDigest = '2984245aefc3da494f3e6951a051bf60df4158b5d7ea0c7ebe81234ad5359ada';
 let step = 'argumentos';
+
+// The runner serializes scenarios. Only static step labels can leave this module.
+export function currentProbeStep() { return step; }
 
 export async function probe(scenario, home, identity, kernelRoot, authRoot, deadline = Date.now() + 180_000) {
   if (scenario === 'SERVICE-0003' && (process.platform !== 'darwin' || process.arch !== 'arm64')) {
@@ -42,8 +45,13 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
     const names = [...new Set(Object.values(expected).flat().map(name => name.split('/')[0]))];
     const args = ['test', '-mod=readonly', '-race', '-count=1', '-json', '-timeout=175s', ...tags,
       '-run', '^(' + names.join('|') + ')$', ...Object.keys(expected).map(pkg => './' + pkg)];
-    return verifyGoTests(await go(kernel, args, env), expected,
-      scenario === 'SERVICE-0003' ? checkProviderOutput : undefined);
+    const result = await go(kernel, args, env);
+    try {
+      return verifyGoTests(result, expected, scenario === 'SERVICE-0003' ? checkProviderOutput : undefined);
+    } catch (error) {
+      console.error('Go check: ' + goFailureCategory(result, expected));
+      throw error;
+    }
   }
   if (scenario === 'SERVICE-0013') {
     step = 'captura, recuperação e replay de memória';
@@ -120,7 +128,10 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
         'TestInvalidAndForeignSelectionsStopBeforeCatalogOrProcess', 'TestHostPolicyUsesRealVerifierAndExplicitAccountGrant']
     }, { PK_WIKI_DIR: wiki, NH_MIDDLEWARE_BINARY: binary, NH_MIDDLEWARE_BINARY_SHA256: binaryDigest,
       NH_MIDDLEWARE_SOURCE_SHA: identity.middlewareauth_sha }, ['-tags', 'nhmiddleware']);
-    return { observations: { clients: verifyProviderClients(result.stdout, identity), binary_sha256: binaryDigest,
+    step = 'identidade dos clientes de provider';
+    const clients = verifyProviderClients(result.stdout, identity);
+    step = 'replay de provider após reinício';
+    return { observations: { clients, binary_sha256: binaryDigest,
       restart: verifyLostAck(result.stdout), http_failures: [503, 409, 422],
       account_switch: true, rejected_before_spawn: true, darwin_sealed_exec_denied: true, upstream: 'lmstudio_loopback_fixture' },
       missing: ['production_cli_agent', 'installed_listener', 'production_auth_rotation', 'hosted_agent_evidence'] };

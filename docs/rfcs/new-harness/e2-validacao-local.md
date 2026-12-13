@@ -357,7 +357,7 @@ Nos probes integrados de 0003 e 0016, os metadados VCS do MiddlewareAuth precisa
 
 Para validar contratos isoladamente, use `--stage E2 --surface service --only-service CONTRACT-00 --report-dir DIRETORIO_NOVO --retain-workdir` no runner. A seleção executa as nove verificações de contrato e regressão, mantendo seus prazos originais.
 
-A execução manual de `new-harness-e1.yml` com `inherited_e2=true` seleciona dois jobs independentes em macOS nos pins de E2. O primeiro executa o contrato, os cinco serviços com handlers completos e os dois probes parciais. O segundo executa as superfícies macOS e web. O resultado dessas execuções independentes não aprova o gate cumulativo. Sem o parâmetro, o workflow preserva E1. Os jobs de E2 publicam o resumo da execução no log do Actions. Os arquivos brutos ficam no runner efêmero, portanto o resumo não serve como entrada do agregador cumulativo.
+A execução manual de `new-harness-e1.yml` com `inherited_e2=true` seleciona dois jobs independentes em macOS nos pins de E2. O grupo de serviços usa macOS 26 e Xcode 26.6 e verifica o leitor do Composer com `--probe` antes do contrato, dos cinco serviços com handlers completos e dos dois probes parciais. A verificação exige que a plataforma recuse escape da raiz, symlink e hardlink. O segundo job executa as superfícies macOS e web em macOS 15 com Xcode 16.4. O resultado dessas execuções independentes não aprova o gate cumulativo. Sem o parâmetro, o workflow preserva E1. Os jobs de E2 publicam o resumo da execução no log do Actions. Os arquivos brutos ficam no runner efêmero, portanto o resumo não serve como entrada do agregador cumulativo.
 
 ### Memória e diagnóstico com autorização privada
 

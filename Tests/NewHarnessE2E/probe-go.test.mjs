@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fitsProviderSocket, checkProviderOutput, verifyGoTests, verifyProviderClients } from './probe-go.mjs';
+import { goFailureCategory, fitsProviderSocket, checkProviderOutput, verifyGoTests, verifyProviderClients } from './probe-go.mjs';
 import { aggregateReports } from './gate-aggregator.mjs';
 
 test('provider socket fits the private Darwin path in bytes, including the Go suffix', () => {
@@ -70,4 +70,17 @@ test('rejects provider markers from another package or subtest, including ignore
   assert.throws(() => checkProviderOutput(pkg, name, line + line));
   const forged = stream([event('output', 'ignored', line), ...success]);
   assert.throws(() => verifyGoTests(forged, expected, checkProviderOutput), /unexpected provider proof source/);
+});
+
+test('job diagnostics only identify expected Go tests, never arbitrary child text', () => {
+  const expected = { 'harness/providers': ['TestProvider'] };
+  const event = { Action:'fail', Package:'github.com/irinery/pocketkernel/harness/providers',
+    Test:'TestProvider', Output:'private output' };
+  const category = patch => goFailureCategory({ status:1, stderr:'private error',
+    stdout:'bad data\n' + JSON.stringify({ ...event, ...patch }) }, expected);
+  assert.equal(category({}), 'fail harness/providers/TestProvider');
+  assert.equal(category({ Test:'private name' }), 'fail harness/providers');
+  assert.equal(category({ Package:'private package' }), 'process');
+  assert.equal(category({ Action:'private action' }), 'process');
+  assert.equal(goFailureCategory({ error:{code:'ETIMEDOUT'} }, expected), 'timeout');
 });

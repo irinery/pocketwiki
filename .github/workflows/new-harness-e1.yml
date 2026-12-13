@@ -176,7 +176,8 @@ jobs:
   inherited-e2:
     if: github.event_name == 'workflow_dispatch' && inputs.inherited_e2
     name: E2 / ${{ matrix.scenario }}
-    runs-on: macos-15
+    # The Darwin live-object reader requires O_UNIQUE and O_RESOLVE_BENEATH.
+    runs-on: ${{ matrix.scenario == 'CONTRACT-00' && 'macos-26' || 'macos-15' }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -218,8 +219,16 @@ jobs:
           go-version: 1.26.0
           cache: false
       - name: Prepare test tools
+        env:
+          SCENARIO: ${{ matrix.scenario }}
         run: |
-          sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
+          if [ "$SCENARIO" = CONTRACT-00 ]; then
+            sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
+            cc -std=c11 -Wall -Wextra -Werror src/harness/composer/secure-read.c -o "$RUNNER_TEMP/composer-reader"
+            "$RUNNER_TEMP/composer-reader" --probe || { echo 'SERVICE-0005 reader protections unavailable'; exit 2; }
+          else
+            sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
+          fi
           sh scripts/install-xcodegen-ci.sh
       - name: Run isolated E2 scenario
         env:

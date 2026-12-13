@@ -4,6 +4,24 @@ export function fitsProviderSocket(home) {
   return Buffer.byteLength(home + '/TestMiddlewareProcessThroughHTTPHost4294967295/999/s') < 104;
 }
 
+// The expected suite is fixed by the runner. Never echo untrusted event
+// output, unknown identifiers or the child's error text into the job log.
+export function goFailureCategory(result, expected) {
+  if (result?.error?.code === 'ETIMEDOUT') return 'timeout';
+  if (typeof result?.stdout !== 'string') return 'process';
+  for (const line of result.stdout.split('\n')) {
+    let event;
+    try { event = JSON.parse(line); } catch { continue; }
+    if (!['fail', 'skip', 'build-fail'].includes(event?.Action)) continue;
+    for (const [pkg, tests] of Object.entries(expected)) {
+      if (event.Package !== 'github.com/irinery/pocketkernel/' + pkg) continue;
+      const name = tests.find(test => test === event.Test);
+      return event.Action + ' ' + pkg + (name ? '/' + name : '');
+    }
+  }
+  return result.status === 0 && !result.error ? 'event-validation' : 'process';
+}
+
 // Accept only completed, named Go tests in the intended packages. Preserve
 // verbose output in memory for the service-specific parsers, never in reports.
 export function verifyGoTests(result, expected, checkOutput) {
