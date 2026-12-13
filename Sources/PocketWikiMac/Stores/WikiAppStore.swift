@@ -555,6 +555,20 @@ final class WikiAppStore {
         }
     }
 
+    /// Returns only the active, already-loaded wiki cache for an authenticated
+    /// Composer scope. It never falls back to loading a configured filesystem root.
+    func composerWikiSourceSnapshot(
+        for identity: ComposerIdentity,
+        authorize: (ComposerIdentity) -> Bool
+    ) -> ComposerWikiSourceSnapshot? {
+        guard !currentFiles.isEmpty else { return nil }
+        return try? ComposerWikiSourceSnapshot(
+            identity: identity,
+            authorize: authorize,
+            loadedFiles: currentFiles.map { (path: $0.relativePath, content: $0.content) }
+        )
+    }
+
     func stopLocalServer() {
         localServer?.stop()
         localServer = nil

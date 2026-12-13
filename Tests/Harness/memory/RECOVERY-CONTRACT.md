@@ -1,0 +1,56 @@
+# Reconciliação da memória
+
+## Proposta de envelope para os stores independentes
+
+O envelope continua **sem aprovação e fora do contrato público**. A [decisão da #82](#decisão-de-integração-privada-para-81-e-82) vale apenas para o primeiro lote sob controle do Kernel. O validador `src/harness/memory/recovery-contract.mjs` não executa comandos, não concede autorização e sempre mantém recovery bloqueado; ele não está ligado aos stores atuais. Os stores JS e Swift agora recusam qualquer journal pré-existente antes de uma operação scoped, sob o lock compartilhado. A leitura e a escrita ficam indisponíveis nesse namespace, e o journal permanece intacto para reconciliação futura; não há replay automático, conversão ou descarte. Não registrar a facade atual no runtime como solução de autorização atômica.
+
+O envelope proposto associa cada intenção persistida a `journal_version`, `command_id`, `receipt_id`, `principal_id`, `environment_id`, `project_id` e/ou `thread_id`, `operation`, `scopes`, `command_sha256`, `payload_sha256` e `payload_base64`. O hash do payload verifica seus bytes; `command_sha256` deve ser fornecido e verificado pela autoridade do ledger conforme o contrato de comando vigente. IDs, hashes e conteúdo de arquivo não são credenciais, grants nem prova de receipt. Scope de mutação proposto é `memory.write`; eventuais scopes adicionais, schema e formatos precisam de revisão serial antes de qualquer adoção.
+
+O Kernel/host precisa autenticar a credencial viva, resolver identidade e environment, verificar grants separados de thread e projeto, associação autoritativa thread→projeto e o scope de memória. As verificações, revogação, validade temporal, receipt e decisão de efeito devem compartilhar uma fronteira serializada que permaneça válida até o commit. O primitivo `harnessassociation` disponível em Kernel é interno, recebe transação/Policy do host e não fornece a origem de grants, bridge RPC ou credencial. Uma callback booleana, um hash local, um lock SQLite da facade ou um lease sem essa garantia não fecha a corrida entre autorização e I/O.
+
+Os arquivos de memória e o ledger Kernel estão em transações distintas. É necessária uma decisão de protocolo para o intervalo entre gravar intenção, aplicar arquivos e confirmar receipt: reconciliação idempotente por `command_id`/hash, associação do journal ao receipt durável, estados `pending`/`uncertain`, proteção contra replay divergente e recuperação após queda do processo. Nenhuma decisão de rollback ou sucesso pode ser inferida apenas da existência de journal. A política para uma intenção aceita antes de revogação e recuperada depois dela permanece **não decidida**; até decisão e implementação autoritativas, bloquear recovery e preservar os arquivos/receipt para reconciliação, sem retomar efeito nem fingir sucesso.
+
+`inspectRecoveryFile` só aceita um diretório configurado pelo host e um dos três nomes fixos de journal; recusa symlinks e conteúdo inválido, e não retorna payload/identidade. Os testes `node --test Tests/Harness/memory/recovery-contract.test.mjs` usam subprocessos e arquivos temporários reais para os casos negativos; não executam Kernel nem demonstram AUTH-REAL. O validador não altera, converte ou recupera journals antigos e não valida autoridade de um receipt.
+
+A mitigação dos stores separa commit ativo e recovery: após persistir uma nova intenção, a própria chamada aplica somente o objeto que preparou em memória. Métodos privados de commit não leem payload ou identidade do journal. Um journal encontrado no início de uma operação, inclusive `null`, JSON inválido, symlink ou envelope com principal/receipt declarados, retorna `ERR_MEMORY_UNAVAILABLE` em JS ou `PocketMemoryStoreError.unavailable` em Swift. Uma nova instância ou outro principal não libera replay. Nenhuma callback, flag ou boolean habilita recovery. Se uma falha deixar a intenção persistida, o namespace fica indisponível até existir reconciliação autoritativa; não apagar o arquivo para fingir sucesso.
+
+Os testes com SIGKILL agora verificam preservação do journal e ausência de replay, mantendo testes positivos de commit ativo, reabertura sem pendências, CAS, deduplicação e interoperabilidade. Isso é contenção da falha, não implementação do vínculo principal/receipt nem AUTH-REAL. A autorização da chamada ativa e a revogação durante seu I/O continuam com os bloqueios de integração descritos acima.
+
+## Decisão de integração privada para #81 e #82
+
+A proposta de envelope acima continua sem aprovação. O teste com o Kernel utiliza o journal de captura existente e mantém os vínculos de autoridade no SQLite do host. O escopo é o primeiro lote de um diretório vazio de projeto, com escritor exclusivo e artefatos de confiança. O host autentica o mesmo principal e ambiente com duas concessões vivas de `memory.write` e exige o dono da thread, a associação ao projeto e a mesma geração. O provisionador precisa isolar a árvore, impedir aliases e trocas de montagem e excluir processos que ignorem o lock. Os stores independentes não podem escrever nesse diretório.
+
+O host reserva comando, recibo, efeito, geração e timestamp antes de criar a intenção. A validação do comando define as chaves e a ordem. O redutor JS ou Swift só recebe a intenção em memória e o instante fixado. O Kernel valida mensagens, metadados, eventos e timestamps, limita os dados a 2 MiB por quadro e cria as sessões e `.memory-receipts.json` por descritor. Após sincronizar os arquivos e diretórios, arquiva a intenção como `.capture-applied.json` por rename exclusivo e confirma o efeito no ledger. O arquivo contém texto privado. Deve ficar dentro do namespace e fora das evidências.
+
+| Ponto de interrupção | Decisão |
+| --- | --- |
+| Reserva sem intenção, intenção incompleta ou sessão parcialmente escrita | Preservar a pendência. Nenhum reenvio recupera a autorização de escrita anterior. |
+| Intenção completa vinculada ao efeito pendente, com zero ou mais sessões íntegras | Somente `ResumeCapture` com escritor exclusivo e reenvio do comando original pode criar as saídas ausentes. Todos os bytes já presentes têm de coincidir. |
+| Arquivos completos e intenção arquivada, sem commit do recibo | O mesmo principal reenvia o comando. Com novos grants válidos, `ReconcileApplied` verifica o efeito pendente, o vínculo, o diretório, a geração e todos os bytes esperados. Pode concluir apenas o recibo. |
+| Recibo confirmado e resposta perdida | O reenvio confere o histórico, a intenção arquivada, as sessões e o ledger de ingestão. Retorna os mesmos IDs e chaves sem chamar o redutor. |
+
+Uma credencial sozinha não autoriza a retomada. O verificador local de envelope continua sem autoridade. O caminho separado `Stage` não produz um efeito recuperável. Os stores independentes continuam recusando journals encontrados na abertura.
+
+### Reenvio autorizado após interrupção do primeiro lote
+
+A decisão da [#82](https://github.com/irinery/pocketwiki/issues/82) exige o comando original fornecido pelo cliente. O Kernel compara o ID, o hash canônico, o recibo, o efeito e a intenção completa. Revalida os dois grants vigentes, o principal, o ambiente, a thread, o projeto, a geração da associação, a geração 1 do efeito e do outbox e a identidade do diretório. Uma associação recriada com os mesmos IDs não serve. O arquivo nunca fornece o comando para execução.
+
+Cada operação de captura usa um descritor independente do mesmo diretório com `flock` exclusivo e não bloqueante. A trava cobre a verificação, o trabalho do redutor e a confirmação ou entrega. Se a trava estiver ocupada ou indisponível, a operação falha sem esperar. A trava só coordena participantes do protocolo. O isolamento pelo provisionador continua obrigatório.
+
+`ResumeCapture` verifica as sessões presentes antes de criar as ausentes e confere o conjunto completo sob nova reserva de escrita SQLite antes de confirmar. A presença de um ledger de ingestão sem todas as sessões, divergência, arquivo extra, intenção ilegível, falta de autorização ou troca de geração mantém a pendência em quarentena. A retomada não sobrescreve arquivos.
+
+Na prova privada, a porta `submitCapture` dos clientes JS e Swift encaminha o comando ao Kernel. Nenhum cliente recebe os dois tokens nem o caminho do store. Um erro não aciona o escritor local. JS e Swift participam como redutores. A decisão não autoriza uma rota pública, lotes posteriores, consumo automático de journals ou migração de dados legados.
+
+A confirmação no ledger e a entrega ao cliente são operações distintas. Para devolver as chaves, `DeliverCaptureAck` readquire a trava e os grants, revalida o vínculo, os IDs, o recibo e os arquivos sob reserva SQLite. A callback recebe apenas as chaves verificadas e deve conferir a autorização imediatamente antes de escrever. A perda de autorização nesse intervalo impede a resposta e preserva o commit.
+
+### Entrega do lote confirmado ao leitor privado
+
+O host pode pedir `DeliverCommittedCapture` com o comando original e o recibo confirmado do primeiro lote. A autoridade de escrita revalida principal, ambiente, projeto, thread e geração, reserva a escrita no SQLite e verifica o efeito concluído, o resultado, o arquivo da intenção, a lista de chaves e os bytes de cada sessão. O redutor é executado para comparação em memória. Essa verificação não reabre a escrita nem refaz a captura.
+
+A entrega usa duas transações com a mesma guarda de credenciais. A primeira prepara o resultado do redutor. A segunda reserva o escritor e revalida o vínculo, o estado terminal do efeito e cada arquivo antes de chamar o publicador. Mesmo que o solicitante cancele, a reserva permanece ativa até o retorno da chamada. A entrega não é serializável em JSON.
+
+O callback recebe apenas as sessões canônicas e o vínculo ao efeito. Não pode reentrar nos stores. O valor retido só pode ser usado por `BindPublishedProjectRecall` depois que a transação, a verificação final de autorização e a entrega inteira tiverem sucesso. Erro ou cancelamento deixa o valor inutilizável. O digest interno cobre o escopo, a geração, a identidade do recibo e o inventário ordenado com os bytes completos. O vínculo depende da mesma instância do store. Após reinício, o host precisa conferir de novo o recibo durável e obter uma nova entrega.
+
+No macOS hospedado pelo GitHub, o provisionador de teste recebe uma única sessão sintética por stdin e a grava sob um diretório acessível somente ao publicador. Ele devolve o SHA-256 dos bytes gravados. O Kernel confere o digest, revalida a autorização e usa um canal separado para liberar o acesso. Sem a decisão explícita, o diretório permanece privado. Repetições do mesmo recibo no mesmo host de teste reutilizam a árvore. A recuperação de uma interrupção do próprio publicador entre processos continua fora da prova. O host exige uma árvore separada em APFS, de UID 0, sem ACL estendida e sem arquivos extras em captures. O verificador limita a inspeção a 32 sessões e 2 MiB no total. Cada abertura parte do descritor retido. O leitor precisa de novas concessões de `context.read` para a thread e o projeto. Revogar e recriar a associação invalida o valor anterior mesmo que os IDs sejam iguais.
+
+Continuam pendentes a publicação protegida em produção, a exclusão de trocas de montagens e executáveis fora do rig e a política de novos lotes.
