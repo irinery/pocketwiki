@@ -23,7 +23,12 @@ export const descriptorCases = Object.freeze([
   'rejects_revoked_project_grant', 'revalidates_generation_after_worker_reply'
 ]);
 
+export const captureCases = Object.freeze([
+  'RejectsAssociationABA', 'SurvivesRestartWithoutReplay', 'RestartBlocksClaimBeforeFile', 'RejectsObjectSwap'
+]);
+
 export const requiredRecallTests = Object.freeze([
+  ...captureCases.map(name => 'TestCaptureJournalCandidate' + name),
   'TestInheritedProjectRecall', ...recallCases.map(part => 'TestInheritedProjectRecall/' + part),
   'TestDescriptorBoundProjectRecall', ...descriptorCases.map(part => 'TestDescriptorBoundProjectRecall/' + part),
   'TestDescriptorRecallPartialInstallDisablesCallback', 'TestBoundedRecallFrameRejectsOversizedCopy',

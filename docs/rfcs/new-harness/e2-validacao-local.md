@@ -243,7 +243,7 @@ Use os mesmos pins, caches e diretórios privados do Composer. Com um diretório
   --report-dir "$TMPDIR/permissions" --retain-workdir
 ```
 
-O runner compila e executa os testes do Kernel com `-race -tags nhpermissions` e inicia o cliente Node do Wiki em um checkout do SHA testado. O host de teste aceita leituras em loopback. A decisão passa pela API privada de host. O relatório contém oito observações sanitizadas e o vínculo com os seis casos da RFC.
+O runner compila e executa os testes do Kernel com `-race -tags nhpermissions` e inicia o cliente Node do Wiki com os quatro arquivos extraídos diretamente do commit testado. O host de teste aceita leituras em loopback. A decisão passa pela API privada de host. O relatório contém oito observações sanitizadas e o vínculo com os seis casos da RFC.
 
 | Caso | Evidência exigida |
 | --- | --- |
@@ -256,7 +256,28 @@ O runner compila e executa os testes do Kernel com `-race -tags nhpermissions` e
 
 O teste não ativa rotas de produção nem cobre UI. A entrega ao nó é uma leitura repetível pelo mesmo receipt. O cliente de teste aceita eventos inline de permissões. O agregador exige os demais pares da etapa.
 
-## Provas parciais dos quatro serviços restantes
+## Prova focada de workspaces
+
+Use o mesmo ambiente e um diretório temporário curto para sockets Unix. O teste usa o Git instalado em `/usr/bin/git` e o Kernel com `-race -tags nhworkspaces`.
+
+```sh
+./script/test_new_harness_e2e.sh --stage E2 --surface service --only-service SERVICE-0007 \
+  --report-dir "$TMPDIR/workspaces" --retain-workdir
+```
+
+O verificador exige as quatro provas de host, binding, Git e cliente R1. Cada prova usa sua própria base temporária. O teste de Git começa com um repositório registrado, um SHA aprovado e uma lista explícita de arquivos regulares e respectivos blobs. A raiz privada só admite o escritor confiável do host. O teste de leitura usa um adaptador HTTP de loopback sobre a consulta da sessão Unix autenticada. A guarda cobre o envio da resposta. Nenhuma rota de produção é instalada.
+
+| Caso | Evidência exigida |
+| --- | --- |
+| 01-01 | Duas threads recebem branches e diretórios distintos no mesmo commit. O inventário reaberto contém duas leases ativas vinculadas a dois receipts confirmados. |
+| 01-02 | Um lock de referência provoca falha real do Git. O serviço verifica o inventário, confirma a falha e libera a reserva. Repetir o mesmo comando devolve o receipt original. Uma nova tentativa com outro ID funciona. Em outra operação, a confirmação falha após o checkout. Ao reabrir o banco, o host confirma o resultado físico antes de concluir a intenção pendente. |
+| 01-03 | A lease ancestral bloqueia o pedido de uma subpasta. Uma reserva ainda incerta continua ocupando a raiz e a vaga. |
+| 01-04 | O host rejeita branch inválida, caminho com travessia, SHA sem aprovação, filtros locais e credencial de outra thread. O hook instalado não roda e o checkout não copia o arquivo de ambiente. A adulteração do efeito impede a leitura. |
+| 01-05 | Após reabrir o banco, o cliente sem cache recebe uma lease de projeto e dois projetos em três páginas. Uma mudança de settings entre páginas é aplicada uma vez e deduplicada. A releitura confere o inventário inteiro. Outro escopo recebe duas recusas. |
+
+A prova cobre reabertura do banco sob o mesmo host. Não habilita reanexar descritores após perda do host nem usar um repositório externo onde outro processo possa trocar arquivos durante o Git. A política para esses diretórios permanece fechada.
+
+## Provas parciais dos três serviços restantes
 
 O comando abaixo roda cada integração em série com prazo de 180 segundos por serviço. Use checkouts limpos nos pins de `e2-dependency-pins.json`, caches Go locais já populados, Go 1.26.0, Node, cc e Swift 6. O binário do provider tem pin de Darwin arm64. O teste do owner Unix precisa de usuário sem privilégios e caminho curto para o socket. Use uma raiz temporária privada nova. O comando preserva as fixtures sintéticas e os snapshots locais. Compartilhe somente os resumos `*.partial.json`.
 
@@ -267,12 +288,11 @@ export TMPDIR="$(mktemp -d /tmp/nh.XXXXXXXX)"
 node Tests/NewHarnessE2E/service-probes.mjs --report-dir "$TMPDIR/p"
 ```
 
-Para repetir uma integração, acrescente `--only-service SERVICE-0007` ao comando com um diretório de saída novo. Saída zero confirma somente as observações parciais. Saída 1 registra falha de execução e mantém os demais serviços em execução. Saída 2 indica erro na configuração inicial. O verificador exige os testes nomeados, incluindo os subtestes JS e Swift, e rejeita skips. Os resumos incluem os três SHAs e os hashes de schema, matriz e fixtures, com `gate_passed=false`. O agregador continua exigindo a matriz cumulativa completa.
+Para repetir uma integração, acrescente `--only-service SERVICE-0013` ao comando com um diretório de saída novo. Saída zero confirma somente as observações parciais. Saída 1 registra falha de execução e mantém os demais serviços em execução. Saída 2 indica erro na configuração inicial. O verificador exige os testes nomeados, incluindo os subtestes JS e Swift, e rejeita skips. Os resumos incluem os três SHAs e os hashes de schema, matriz e fixtures, com `gate_passed=false`. O agregador continua exigindo a matriz cumulativa completa.
 
 | Serviço | O que a prova observa | Pendência principal |
 | --- | --- | --- |
 | 0003 | MiddlewareAuth em processo separado, LM Studio de loopback, troca de conta, recusas antes de spawn, snapshot e SSE em JS e Swift | CLI de agente autorizado e host instalado |
-| 0007 | Owner Unix, ledger reaberto, três diretórios vinculados a descritores e duas leases lógicas, paginação, replay e binding autorizado | Proteção durante I/O, reconciliação de worktrees Git e cliente R1 |
 | 0013 | Captura com perda de confirmação, journal interrompido, CAS, replay e leitura por descritor sob grants de thread e projeto | Autoridade de captura, proteção da árvore em produção, recuperação e aprovação de exportação |
 | 0016 | Host privado, falha isolada da ponte, prévia e bytes aprovados, truncamento, revogação e replay | Exportação de logs negociada e cliente público |
 
@@ -287,6 +307,8 @@ Para conferir o CLI sintético no mesmo SHA do Kernel, use `node Tests/NewHarnes
 Em 0007, o host provisiona os três diretórios em uma única transação e retém os descritores originais. Na prova por socket Unix, trocar o diretório antes da preparação ou durante a espera pelo commit impede uma nova lease. A troca após o commit suprime a publicação. A reabertura sem os descritores não permite repetir o registro nem a preparação. A reabertura com o conjunto original preserva os receipts. A comparação de componentes e inodes só vale nos instantes verificados. Operações Git ainda exigem proteção contra alterações concorrentes durante o uso dos arquivos.
 
 ### Escopo das provas de decisão e memória
+
+Em 0013, `journal_stage` exige quatro testes no Kernel. O primeiro journal de uma área de projeto vazia usa duas concessões de escrita e um descritor retido. O Kernel registra a intenção com o hash do comando e o do journal antes da criação exclusiva do arquivo. A revogação, a troca da associação ou do diretório e a reabertura com intenção pendente bloqueiam a continuação. Essa reserva é privada. Os escritores JS e Swift ainda precisam concluir a aplicação e a recuperação sob a mesma autoridade.
 
 Em 0006, `local_snapshot` mede o fluxo anterior sem receipt. A prova `decision` usa o novo host com o ledger e a escrita no stream global da thread. O teste disputa uma aprovação e uma negação, confirma apenas uma delas, depois exercita uma aprovação e uma negação em solicitações independentes. O total esperado é de três receipts, três eventos de decisão na thread e zero eventos de receipt no ambiente. A consulta após reabrir o banco e a autoridade precisa do comando original e de uma credencial de aprovação vigente. O teste também força falha de gravação do receipt e verifica rollback. Nenhum callback é executado. A paginação local continua separada da sequência global.
 

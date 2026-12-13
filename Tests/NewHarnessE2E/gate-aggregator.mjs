@@ -1,3 +1,4 @@
+import { validateWorkspacesArtifact } from './workspaces-proof.mjs';
 import { validatePermissionsArtifact } from './permissions-proof.mjs';
 import { validateComposerArtifact } from './composer-proof.mjs';
 import { validateReplayProof, replayProofSHA256, canonicalJSON } from './replay-proof.mjs';
@@ -8,6 +9,12 @@ import { execFileSync } from 'node:child_process';
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+const serviceVerifiers = new Map([
+  ['SERVICE-0005', ['composer_proof_path', validateComposerArtifact]],
+  ['SERVICE-0006', ['permissions_proof_path', validatePermissionsArtifact]],
+  ['SERVICE-0007', ['workspaces_proof_path', validateWorkspacesArtifact]]
+]);
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const matrixPath = path.resolve(here, '../../docs/rfcs/new-harness/matriz-verificacao.json');
@@ -245,16 +252,15 @@ async function verifyArtifacts(reportPath, report, verified) {
       if (replayProofSHA256(bytes) !== result.replay_proof_sha256 || canonicalJSON(JSON.parse(bytes)) !== canonicalJSON(result.replay_proof)) throw new Error('replay proof artifact mismatch');
     }
     if (!Array.isArray(result.artifact_paths)) throw new Error('artifact_paths must be an array');
-    if (result.id === 'SERVICE-0005' || result.id === 'SERVICE-0006') {
-      const composer = result.id === 'SERVICE-0005';
-      const relative = composer ? result.composer_proof_path : result.permissions_proof_path;
+    if (serviceVerifiers.has(result.id)) {
+      const [field, validate] = serviceVerifiers.get(result.id);
+      const relative = result[field];
       if (!isSafeRelativePath(relative) || !result.artifact_paths.includes(relative)) {
         throw new Error('service evidence verifier unavailable: missing artifact binding for ' + result.id);
       }
       const file = path.resolve(reportDirectory, ...relative.split('/'));
       const metadata = await lstat(file);
       if (!metadata.isFile() || metadata.size > 32_768 || await realpath(file) !== file) throw new Error('invalid service artifact file');
-      const validate = composer ? validateComposerArtifact : validatePermissionsArtifact;
       validate(await readFile(file), result, report);
       verified.add(result);
     }
