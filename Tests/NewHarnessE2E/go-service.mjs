@@ -36,7 +36,7 @@ export async function runGoService({ root, kernelRoot, artifactDir, tempHome, id
   try {
     observations = parse(verifyGoTests(result, expected), nonce);
   } catch {
-    return failure(artifactDir, name, 'observations', result.error?.code === 'ETIMEDOUT');
+    return failure(artifactDir, name, summarizeFailure(result, expected));
   }
   const proof = { version: 1, id, nonce, identity, auth_mode: 'host_local',
     seed: DEFAULT_FIXTURE_SEED, observations };
@@ -48,9 +48,28 @@ export async function runGoService({ root, kernelRoot, artifactDir, tempHome, id
     [name + '_proof_sha256']: createHash('sha256').update(bytes).digest('hex') } };
 }
 
-async function failure(directory, service, scenario, timeout) {
+// Only emit fixed categories and names already in this runner's test list.
+// Test output, paths, credentials and unknown test names stay in memory.
+export function summarizeFailure(result, expected) {
+  const failed = new Set();
+  const stdout = typeof result.stdout === 'string' ? result.stdout : '';
+  for (const line of stdout.split('\n')) {
+    let event;
+    try { event = JSON.parse(line); } catch { continue; }
+    if (event?.Action !== 'fail' && event?.Action !== 'skip') continue;
+    for (const [pkg, tests] of Object.entries(expected)) {
+      if (event.Package === 'github.com/irinery/pocketkernel/' + pkg && tests.includes(event.Test)) failed.add(event.Test);
+    }
+  }
+  const reason = result.error?.code === 'ETIMEDOUT' ? 'timeout'
+    : /no space left on device/i.test(stdout + '\n' + result.stderr) ? 'storage'
+    : result.status !== 0 || result.error ? 'process' : 'observations';
+  return { reason, tests: [...failed].sort() };
+}
+
+async function failure(directory, service, diagnostic) {
   const name = service + '-failure.json';
-  await writeFile(path.join(directory, name), JSON.stringify({ scenario, reason: timeout ? 'timeout' : 'failed' }),
+  await writeFile(path.join(directory, name), JSON.stringify(diagnostic),
     { flag: 'wx', mode: 0o600 });
   return { ok: false, artifacts: [path.posix.join(path.basename(directory), name)] };
 }

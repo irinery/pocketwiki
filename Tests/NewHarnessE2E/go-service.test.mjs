@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { exportR1Client } from './go-service.mjs';
+import { exportR1Client, summarizeFailure } from './go-service.mjs';
 
 test('R1 extracts only the four pinned source blobs and refuses reuse, stale or unsafe targets', async t => {
   const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -27,4 +27,15 @@ test('R1 extracts only the four pinned source blobs and refuses reuse, stale or 
   await assert.rejects(exportR1Client(root, sha, dir, '../outside', deadline), /invalid R1/);
   await assert.rejects(exportR1Client(root, '0'.repeat(40), dir, 'permissions', deadline), /differs/);
   await assert.rejects(exportR1Client(root, sha, dir, 'permissions', 0), /deadline/);
+});
+
+test('Go failure diagnostics contain only fixed categories and known test names', () => {
+  const expected = { 'harness/workspaces': ['TestWorktree'] };
+  const item = { Action: 'fail', Package: 'github.com/irinery/pocketkernel/harness/workspaces',
+    Test: 'TestWorktree', Output: 'private diagnostic' };
+  const stdout = [item, item, { ...item, Test: 'private name' }, { ...item, Package: 'other' }].map(value => JSON.stringify(value)).join('\n');
+  assert.deepEqual(summarizeFailure({ stdout, status: 1 }, expected), { reason: 'process', tests: ['TestWorktree'] });
+  assert.deepEqual(summarizeFailure({ status: 0, stdout: 'private diagnostic' }, expected), { reason: 'observations', tests: [] });
+  assert.deepEqual(summarizeFailure({ status: 1, stderr: 'no space left on device: /private' }, expected), { reason: 'storage', tests: [] });
+  assert.deepEqual(summarizeFailure({ error: { code: 'ETIMEDOUT' } }, expected), { reason: 'timeout', tests: [] });
 });
