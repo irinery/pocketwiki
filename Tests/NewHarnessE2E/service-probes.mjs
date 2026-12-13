@@ -1,5 +1,5 @@
 // Evidence of individual integrations only. No CaseResult, JUnit or release gate.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmod, lstat, mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -12,13 +12,21 @@ import { exportGitSnapshot } from './git-snapshot.mjs';
 import { isolatedEnvironment } from './isolated-environment.mjs';
 import { runWithinDeadline } from './deadline-sync.mjs';
 import { goFailureCategory, fitsProviderSocket, checkProviderOutput, verifyGoTests, verifyProviderClients, verifyLostAck } from './probe-go.mjs';
-import { prepareDiagnosticsSources, prepareRecallSources, recallCases, descriptorCases, writeCases, captureCases, captureFileCases, captureReplayCases, capturePublicationDenials, hostedCaptureTests, reconcileCases, requiredRecallTests } from './kernel-recall-proof.mjs';
+import { prepareDiagnosticsSources, prepareRecallSources, recallCases, descriptorCases, writeCases, captureCases, captureFileCases, captureReplayCases, capturePublicationDenials, resumeDenials, hostedCaptureTests, reconcileCases, requiredRecallTests } from './kernel-recall-proof.mjs';
 import { runMemoryProjectionProcessProof } from '../Harness/memory/projection-process-proof.mjs';
 import { runMemoryServiceProof } from './memory-service.mjs';
+import { verifyPartialBytes, verifyPartialFile } from './partial-evidence.mjs';
 import { observeDiagnostics } from './diagnostics-probe.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const scenarios = ['SERVICE-0003', 'SERVICE-0013', 'SERVICE-0016'];
+const hostedEnv = { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted',
+  RUNNER_OS: 'macOS', GITHUB_REPOSITORY: 'irinery/pocketwiki' };
+function requireHostedMac() {
+  if (process.platform !== 'darwin' || process.arch !== 'arm64' || process.geteuid() === 0 ||
+      Object.entries(hostedEnv).some(([key, value]) => process.env[key] !== value)) throw new Error();
+}
+
 const binaryDigest = '2984245aefc3da494f3e6951a051bf60df4158b5d7ea0c7ebe81234ad5359ada';
 let step = 'argumentos';
 
@@ -97,13 +105,8 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
       provision.PK_RECALL_IMMUTABLE_ROOT_B = path.join(published, 'b');
       provision.PK_RECALL_IMMUTABLE_OWNER_UID = '0';
       provision.PK_RECALL_IMMUTABLE_READER_GID = String(process.getegid());
-      const hostedEnv = { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted',
-        RUNNER_OS: 'macOS', GITHUB_REPOSITORY: 'irinery/pocketwiki' };
-      for (const [key, value] of Object.entries(hostedEnv)) {
-        if (process.env[key] !== value) throw new Error();
-        provision[key] = value;
-      }
-      provision.PK_CAPTURE_CROSS_UID = '1';
+      requireHostedMac();
+      Object.assign(provision, hostedEnv, { PK_CAPTURE_CROSS_UID:'1' });
       expected.push('TestImmutableProjectRecallCrossUID', ...hostedCaptureTests);
     }
     step = 'leitura por descritor, gravação e replay com reinício do Kernel';
@@ -125,7 +128,8 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
       guarded_projection: { pages: 2, boundary: 2, applied: 2, final_notes: 3, revision: 4,
         edited_note_revision: 2, clients: ['js', 'swift'], revoked_read_denied: true, separate_principals: true },
       authorized_writes: writeCases, kernel_project_read: recallCases, bound_descriptor: descriptorCases, journal_stage: captureCases,
-      capture_files: captureFileCases, committed_replay: captureReplayCases, reconciliation_writer_reserved: true, reconciliation_denials: reconcileCases },
+      capture_files: captureFileCases, committed_replay: captureReplayCases,
+      capture_resume: { owner_client:true, denied:resumeDenials }, reconciliation_writer_reserved: true, reconciliation_denials: reconcileCases },
       missing: missing.map(item => item === 'kernel_authorization_and_association' ? 'production_binding_and_capture_authority' : item) };
   }
   step = 'build offline do MiddlewareAuth';
@@ -145,7 +149,8 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
   if (info.status !== 0 || !metadata.includes('build\tvcs.revision=' + identity.middlewareauth_sha) ||
       !metadata.includes('build\tvcs.modified=false')) throw new Error();
   step = 'pin do binário darwin/arm64';
-  const localDigest = createHash('sha256').update(await readFile(binary)).digest('hex');
+  const binaryBytes = await readFile(binary);
+  const localDigest = createHash('sha256').update(binaryBytes).digest('hex');
   if (scenario === 'SERVICE-0003' || (process.platform === 'darwin' && process.arch === 'arm64')) {
     if (localDigest !== binaryDigest) throw new Error();
   }
@@ -183,9 +188,27 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
   });
   step = 'host privado, exportação aprovada e replay de diagnóstico';
   const wiki = await prepareDiagnosticsSources(root, identity.pocketwiki_sha, path.join(home, 'wiki'), deadline);
-  const observations = await observeDiagnostics({ home, binary, binarySHA256: localDigest, identity, runHost: env =>
+  let executable = binary;
+  const immutable = process.env.PK_DIAGNOSTICS_IMMUTABLE !== undefined;
+  if (immutable) {
+    step = 'instalação imutável do bridge em outro UID';
+    requireHostedMac();
+    const timeout = deadline - Date.now();
+    if (timeout <= 0 || process.env.PK_DIAGNOSTICS_IMMUTABLE !== '1' || localDigest !== binaryDigest) throw new Error();
+    const installed = spawnSync('/bin/sh', ['script/provision_immutable_bridge_ci.sh'], {
+      cwd:wiki, env:hostedEnv, input:binaryBytes, encoding:'utf8', maxBuffer:1024, timeout
+    });
+    if (installed.status !== 0 || installed.error ||
+        !/^\/private\/var\/nh-bridge\.[A-Za-z0-9]{8}\/middleware\n$/.test(installed.stdout)) throw new Error();
+    executable = installed.stdout.trimEnd();
+  }
+  step = 'bootstrap e autorização do bridge privado';
+  const observations = await observeDiagnostics({ home, binary:executable, binarySHA256: localDigest, identity, runHost: env =>
     tests({ 'harness/diagnostics': ['TestManagedBridgeProductionBootstrap', 'TestManagedBridgeProductionBootstrap/pin_mismatch',
-        'TestManagedBridgeChildExitBeforeBootstrap'],
+        'TestManagedBridgeChildExitBeforeBootstrap',
+        ...(immutable ? ['TestManagedBridgeProductionBootstrap/immutable_executable'] : [])],
+      'internal/harnessdiagnosticstest': ['TestMiddlewarePinRejectsInvalidImmutableMode',
+        'TestMiddlewarePinImmutableRejectsLocalOwnerFile'],
       'internal/harnessauth': ['TestHealthHostWithPrivateMiddleware', 'TestHealthHostWithPrivateMiddleware/R1Client',
       'TestHealthHostWithPrivateMiddleware/VersionNegotiation', 'TestDiagnosticsR1Server', 'TestDiagnosticsPicker', 'TestDiagnosticsExportRecoversLostACK'],
       'internal/harnessdiagnostics':['TestSnapshotQueryPrivateHTTP',
@@ -194,14 +217,14 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
           .map(part => 'TestSnapshotQueryPrivateHTTP/' + part),
         'TestR1GuardedFlush', 'TestR1GuardedFlush/revoked_before_publication',
         'TestR1GuardedFlush/deadline', 'TestR1GuardedFlush/cancellation'] },
-      { ...env, PK_WIKI_DIR: wiki, PK_NODE_BINARY: process.execPath }, ['-tags', 'nhmiddlewareproduction']) });
+      { ...env, ...(immutable ? { MIDDLEWARE_PRIVATE_IMMUTABLE:'1' } : {}), PK_WIKI_DIR: wiki, PK_NODE_BINARY: process.execPath }, ['-tags', 'nhmiddlewareproduction']) });
   step = 'exclusão de campos privados e comparação da prévia com o arquivo aprovado';
   const redaction = await runWithinDeadline(process.execPath, ['Tests/Harness/diagnostics/redaction-worker.mjs',
     identity.pocketkernel_sha], { cwd:wiki, env:isolatedEnvironment(home), maxBuffer:1024 }, deadline);
   if (redaction.status !== 0 || redaction.error || redaction.stderr !== '' ||
       redaction.stdout !== observations.export_hash + '\n') throw new Error();
-  return { observations: { ...observations, unsupported_logs_excluded:true, requested_logs_marked_truncated:true, binary_sha256: localDigest, guarded_export: true, recovered_export_after_restart: true, byte_limit: true,
-      bridge_bootstrap: { authorized_status: 200, rejected_status: 401, unsafe_environment_denied: true, pin_mismatch_denied: true, child_exit_no_tcp: true },
+  return { observations: { ...observations, unsupported_logs_excluded:true, requested_logs_marked_truncated:true, binary_sha256: localDigest, guarded_export: true, recovered_export_after_restart: true, export_expiry_boundary_checked: true, byte_limit: true,
+      bridge_bootstrap: { authorized_status: 200, rejected_status: 401, unsafe_environment_denied: true, pin_mismatch_denied: true, child_exit_no_tcp: true, immutable_executable: immutable },
       negotiation: { incompatible_status:426, legacy_before:200, legacy_after:200, ledger_unchanged:true },
       client_preview: { independent_approval: true, exact_bytes: true, report_count: 2, export_count: 1, revoked_approval_denied: true },
       snapshot_query: { private_http: true, saved_preview: true, unauthorized_run: 403, null_run: 400, revoked_during_request: true },
@@ -233,9 +256,25 @@ async function main() {
       assertSameIdentity(identity, await identify());
       const elapsed_ms = Date.now() - started;
       if (elapsed_ms > 180_000) throw new Error();
-      const result = { version: 1, scenario, status: 'partial', gate_passed: false, seed, identity, elapsed_ms, ...evidence };
-      await writeFile(path.join(reportDir, scenario.toLowerCase() + '.partial.json'),
-        JSON.stringify(result, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+      const audit = scenario !== 'SERVICE-0003';
+      const result = { ...(audit ? {version:2, auth_mode:'host_local'} : {version:1}), scenario, status: 'partial', gate_passed: false, seed, identity, elapsed_ms, ...evidence };
+      const file = path.join(reportDir, scenario.toLowerCase() + '.partial.json');
+      const bytes = Buffer.from(JSON.stringify(result, null, 2) + '\n');
+      let expected;
+      if (audit) {
+        step = 'verificação integral do relatório parcial';
+        const crossUID = scenario === 'SERVICE-0013' ? process.env.PK_RECALL_IMMUTABLE_PARENT !== undefined :
+          process.env.PK_DIAGNOSTICS_IMMUTABLE === '1';
+        expected = { scenario, identity, crossUID,
+          binarySHA256:process.platform === 'darwin' && process.arch === 'arm64' ? binaryDigest : evidence.observations.binary_sha256 };
+        verifyPartialBytes(bytes, expected);
+      }
+      await writeFile(file, bytes, { flag: 'wx', mode: 0o600 });
+      if (audit) {
+        const summary = await verifyPartialFile(file, bytes, expected);
+        if (Date.now() - started > 180_000) throw new Error();
+        console.log(JSON.stringify(summary));
+      }
       console.log(scenario + ' parcial em ' + elapsed_ms + ' ms, sem aprovação de gate');
     } catch {
       console.error(scenario + ' falhou na etapa de ' + step);

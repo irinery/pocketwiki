@@ -7,6 +7,7 @@ import path from 'node:path';
 const sources = [
   'script/provision_immutable_recall_ci.sh',
   'Tests/Harness/memory/capture-materializer.mjs',
+  'Tests/Harness/memory/owner-capture.mjs',
   'Tests/Harness/memory/CaptureJournalWorker.swift',
   'Tests/Harness/memory/CaptureJournalWorkerTests.swift',
   'Tests/Harness/memory/PrivateMemoryProjectionTests.swift',
@@ -49,8 +50,8 @@ export const captureFileCases = Object.freeze([
 ]);
 
 export const captureReplayCases = Object.freeze([
-  'js/lost_ack', 'js/before_receipt', 'js/reconcile_lost_ack',
-  'swift/lost_ack', 'swift/before_receipt', 'swift/reconcile_lost_ack'
+  'js/lost_ack', 'js/before_receipt', 'js/reconcile_lost_ack', 'js/after_intent', 'js/after_first_session',
+  'swift/lost_ack', 'swift/before_receipt', 'swift/reconcile_lost_ack', 'swift/after_intent', 'swift/after_first_session'
 ]);
 export const capturePublicationDenials = Object.freeze([
   'pending', 'revoked', 'archive_tamper', 'session_tamper', 'ledger_tamper', 'receipt_swapped',
@@ -60,6 +61,10 @@ export const hostedCaptureTests = Object.freeze(['js', 'swift'].map(client =>
   'TestCaptureProcessReplay/' + client + '/reconcile_lost_ack/published_cross_uid'));
 export const reconcileCases = Object.freeze([
   'pending_journal', 'revoked', 'association_aba', 'stale_generation', 'changed_session', 'missing_ledger', 'canceled_verification'
+]);
+export const resumeDenials = Object.freeze([
+  'missing_intent', 'stage_only', 'changed_command', 'changed_intent', 'changed_session',
+  'revoked', 'association_aba', 'stale_generation', 'wrong_descriptor', 'canceled_worker'
 ]);
 const settlementCases = [
   'revoked_write', 'association_aba', 'wrong_descriptor', 'command_conflict', 'effect_divergence', 'journal_divergence',
@@ -83,6 +88,8 @@ export const requiredRecallTests = Object.freeze([
   'TestValidatedCaptureOutputsRejectsChangedTranscript', 'TestValidatedCaptureOutputsRejectsInvalidJournal',
   'TestValidatedCaptureOutputsCountsCanonicalBytes',
   'TestCaptureFilesAnchored', ...captureFileCases.map(part => 'TestCaptureFilesAnchored/' + part),
+  'TestCaptureOwnerClientResume', 'TestCaptureResumeRechecksFilesBeforeSettlement', 'TestCaptureResumeRefuses',
+  ...resumeDenials.map(name => 'TestCaptureResumeRefuses/' + name),
   'TestCaptureProcessReplay', ...captureReplayCases.map(part => 'TestCaptureProcessReplay/' + part),
   ...['js', 'swift'].map(client => 'TestCaptureProcessReplay/' + client + '/reconcile_lost_ack/committed_recall'),
   'TestCapturePublisherHandshake', ...['allowed', 'revoked_before_activation', 'wrong_digest']
@@ -113,6 +120,7 @@ export function prepareRecallSources(repository, sha, destination, deadline) {
 
 export function prepareDiagnosticsSources(repository, sha, destination, deadline) {
   return prepareWorker(repository, sha, destination, deadline, [
+    'script/provision_immutable_bridge_ci.sh',
     'Tests/Harness/diagnostics/r1-owner-flow.mjs', 'Tests/Harness/diagnostics/redaction-worker.mjs',
     'src/harness/diagnostics/service.mjs',
     'src/harness/diagnostics/r1-transport.mjs', 'src/harness/diagnostics/r1-projection.mjs', 'src/harness/diagnostics/projection.mjs',

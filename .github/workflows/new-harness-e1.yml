@@ -11,6 +11,10 @@ on:
         description: Diagnose SERVICE-0003 alone on the E2 service runner (no group verdict)
         type: boolean
         default: false
+      partial_only:
+        description: Check hosted memory and diagnostic evidence only (no group verdict)
+        type: boolean
+        default: false
   push:
     branches:
       - codex/nh-e1-integration
@@ -20,7 +24,7 @@ permissions:
 
 jobs:
   linux-regression:
-    if: ${{ !inputs.inherited_e2 && !inputs.provider_only }}
+    if: ${{ !inputs.inherited_e2 && !inputs.provider_only && !inputs.partial_only }}
     name: Linux regression (Node and Go)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -98,7 +102,7 @@ jobs:
         run: sh script/build_nh00_matrix.sh
 
   e0:
-    if: ${{ !inputs.inherited_e2 && !inputs.provider_only }}
+    if: ${{ !inputs.inherited_e2 && !inputs.provider_only && !inputs.partial_only }}
     name: Cumulative E1 (service, web, macOS)
     runs-on: macos-15
     timeout-minutes: 120
@@ -178,7 +182,7 @@ jobs:
           retention-days: 14
 
   inherited-e2:
-    if: github.event_name == 'workflow_dispatch' && (inputs.inherited_e2 || inputs.provider_only)
+    if: github.event_name == 'workflow_dispatch' && (inputs.inherited_e2 || inputs.provider_only || inputs.partial_only)
     name: E2 / ${{ matrix.scenario }}
     # The Darwin live-object reader requires O_UNIQUE and O_RESOLVE_BENEATH.
     runs-on: ${{ matrix.scenario != 'macos' && 'macos-26' || 'macos-15' }}
@@ -186,7 +190,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: ${{ fromJSON(inputs.provider_only && '["SERVICE-0003"]' || '["macos","CONTRACT-00"]') }}
+        scenario: ${{ fromJSON(inputs.provider_only && '["SERVICE-0003"]' || inputs.partial_only && '["partial"]' || '["macos","CONTRACT-00"]') }}
     env:
       POCKETKERNEL_NH00_ROOT: ${{ github.workspace }}/.build/dependencies/pocketkernel
       MIDDLEWAREAUTH_NHTEST_ROOT: ${{ github.workspace }}/.build/dependencies/middlewareAuth
@@ -226,7 +230,7 @@ jobs:
         env:
           SCENARIO: ${{ matrix.scenario }}
         run: |
-          if [ "$SCENARIO" = SERVICE-0003 ]; then
+          if [ "$SCENARIO" = SERVICE-0003 ] || [ "$SCENARIO" = partial ]; then
             sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
             exit 0
           elif [ "$SCENARIO" = CONTRACT-00 ]; then
@@ -238,7 +242,7 @@ jobs:
           fi
           sh scripts/install-xcodegen-ci.sh
       - name: Run isolated E2 scenario
-        if: matrix.scenario != 'SERVICE-0003'
+        if: matrix.scenario == 'macos' || matrix.scenario == 'CONTRACT-00'
         env:
           SCENARIO: ${{ matrix.scenario }}
         run: |
@@ -269,26 +273,31 @@ jobs:
           GOMODCACHE=$(go env GOMODCACHE)
           export GOCACHE GOMODCACHE
           reports="$RUNNER_TEMP/nh-inherited-e2"
-          if [ "$SCENARIO" = SERVICE-0003 ]; then
+          if [ "$SCENARIO" != CONTRACT-00 ]; then
             # In the full matrix the preceding services already built these
             # dependencies. Keep this cache private to the job. All project
             # binaries, tagged tests and clients still run under the same deadline.
             (cd "$POCKETKERNEL_NH00_ROOT" && GOPROXY=off go build -mod=readonly -race modernc.org/sqlite net/http/httptest)
             (cd "$MIDDLEWAREAUTH_NHTEST_ROOT" && GOPROXY=off go build -mod=readonly -trimpath net/http)
+          fi
+          if [ "$SCENARIO" = SERVICE-0003 ]; then
             mkdir -m 700 "$reports"
             exec node Tests/NewHarnessE2E/runner.mjs --stage E2 --surface service --only-service SERVICE-0003 \
               --retain-workdir --report-dir "$reports/0003"
           fi
           failed=0
-          for id in 0002 0006 0007 0005 0003; do
-            node Tests/NewHarnessE2E/runner.mjs --stage E2 --surface service --only-service "SERVICE-$id" \
-              --retain-workdir --report-dir "$reports/$id" || failed=1
-          done
+          if [ "$SCENARIO" = CONTRACT-00 ]; then
+            for id in 0002 0006 0007 0005 0003; do
+              node Tests/NewHarnessE2E/runner.mjs --stage E2 --surface service --only-service "SERVICE-$id" \
+                --retain-workdir --report-dir "$reports/$id" || failed=1
+            done
+          fi
           partial=$(mktemp -d "$TMPDIR/nh-e2-XXXXXXXX")
           published=$(sh script/provision_immutable_recall_ci.sh)
           if PK_RECALL_IMMUTABLE_PARENT="$published" node Tests/NewHarnessE2E/service-probes.mjs \
             --report-dir "$partial/0013" --only-service SERVICE-0013; then
-            jq -ce 'select(.status=="partial" and .gate_passed==false and .observations.immutable_cross_uid==true
+            jq -ce 'select(.version==2 and .status=="partial" and .gate_passed==false and .observations.immutable_cross_uid==true
+                 and .observations.capture_resume.owner_client==true
                  and .observations.committed_recall.cross_uid==true
                  and .observations.committed_recall.clients==["js","swift"]
                  and .observations.committed_recall.exact_sessions==true
@@ -300,25 +309,31 @@ jobs:
                  and .observations.guarded_projection.edited_note_revision==2
                  and .observations.guarded_projection.revision==4)
                  | {scenario,immutable_cross_uid:.observations.immutable_cross_uid,
+                    owner_resume:.observations.capture_resume.owner_client,
                     committed_cross_uid:.observations.committed_recall.clients,activation_checked:.observations.committed_recall.activation_checked,
                     swift_replay:.observations.swift_replay.applied,edited_revision:.observations.guarded_projection.edited_note_revision}' \
               "$partial/0013/service-0013.partial.json" || failed=1
           else
             failed=1
           fi
-          if node Tests/NewHarnessE2E/service-probes.mjs --report-dir "$partial/0016" --only-service SERVICE-0016; then
-            jq -ce 'select(.status=="partial" and .gate_passed==false and .observations.client_preview.exact_bytes==true
+          if PK_DIAGNOSTICS_IMMUTABLE=1 node Tests/NewHarnessE2E/service-probes.mjs --report-dir "$partial/0016" --only-service SERVICE-0016; then
+            jq -ce 'select(.version==2 and .status=="partial" and .gate_passed==false and .observations.client_preview.exact_bytes==true
                  and .observations.client_preview.revoked_approval_denied==true
                  and .observations.bridge_bootstrap.pin_mismatch_denied==true
-                 and .observations.bridge_bootstrap.child_exit_no_tcp==true)
+                 and .observations.bridge_bootstrap.child_exit_no_tcp==true
+                 and .observations.bridge_bootstrap.immutable_executable==true
+                 and .observations.export_expiry_boundary_checked==true)
                  | {scenario,exact_bytes:.observations.client_preview.exact_bytes,export_count:.observations.client_preview.export_count,pin_mismatch_denied:.observations.bridge_bootstrap.pin_mismatch_denied,
-                    child_exit_no_tcp:.observations.bridge_bootstrap.child_exit_no_tcp}' \
+                    child_exit_no_tcp:.observations.bridge_bootstrap.child_exit_no_tcp,
+                    immutable_executable:.observations.bridge_bootstrap.immutable_executable,
+                    expiry_checked:.observations.export_expiry_boundary_checked}' \
               "$partial/0016/service-0016.partial.json" || failed=1
           else
             failed=1
           fi
           exit "$failed"
       - name: Verify artifacts and identities on the producing runner
+        if: matrix.scenario != 'partial'
         env:
           SCENARIO: ${{ matrix.scenario }}
         run: |

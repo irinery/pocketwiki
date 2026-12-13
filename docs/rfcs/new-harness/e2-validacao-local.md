@@ -422,3 +422,13 @@ Esse modo usa o runner de serviços macOS 26 e executa apenas `SERVICE-0003`. A 
 Antes de `READY`, o cliente Swift sinaliza etapa e causa por código privado de saída. O Go converte o código em rótulo estático e o Wiki aceita somente combinações conhecidas do subteste Swift. O host continua descartando stderr. A captura do snapshot consulta cada par de provider e conta uma vez por fase de leitura na mesma transação. A página e a publicação consultam a autorização novamente.
 
 A prova parcial de `SERVICE-0016` exige também `TestManagedBridgeChildExitBeforeBootstrap`. O filho anuncia uma porta sintética por FD 3, confere que o FD 4 ainda está vazio e encerra. Um listener de teste reocupa a porta antes da tentativa de envio. O probe precisa falhar sem abrir nenhuma conexão TCP. O teste cobre a saída do filho e a ausência de fallback. A substituição do executável entre a verificação e o lançamento por caminho continua fora dessa prova.
+
+### Auditoria das provas parciais de memória e diagnóstico
+
+Use `gh workflow run new-harness-e1.yml -R irinery/pocketwiki --ref codex/e2-consolidacao -f partial_only=true` para executar apenas os dois probes no macOS 26 hospedado. Se múltiplos modos forem solicitados, a prioridade é `provider_only`, `partial_only` e por fim `inherited_e2`. A execução normal dos dois grupos continua exigindo ambos os probes.
+
+Os relatórios parciais versão 2 vinculam os SHAs e hashes do checkout, seed, modo de autenticação, tempo de execução e pendências às observações exatas. O produtor valida os dados antes de escrever e confere os bytes do arquivo 0600 ao reabri-lo sem seguir links. Somente resumos sanitizados saem do runner. Um relatório parcial nunca aprova o gate.
+
+O probe 0013 exige duas novas interrupções em cada redutor, imediatamente após a intenção completa e após a primeira de duas sessões. O [experimento de reenvio](../../../Tests/Harness/memory/RECOVERY-CONTRACT.md) exercita também o cliente JS, o ledger do Kernel e a recusa de adulteração entre aplicação e confirmação. A continuação de uma escrita em produção depende da decisão da #82.
+
+No probe 0016 local a árvore do executável pertence ao usuário do teste. O modo hospedado recebe o binário verificado por stdin, instala uma cópia nova pertencente ao root sob `/private/var` e confere os ancestrais, o modo, o hash e a revisão antes da chamada. Só os utilitários do sistema usados no provisionamento rodam com privilégio. A garantia cobre a substituição pelo cliente sem privilégio sob montagens e host confiáveis. O teste não cobre um atacante com privilégios de administrador. A expiração da prévia e a retomada da exportação têm verificações independentes. O contrato 1.0 segue sem extensão de logs.

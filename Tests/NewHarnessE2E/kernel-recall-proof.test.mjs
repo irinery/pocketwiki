@@ -19,7 +19,7 @@ test('exports only pinned recall inputs into a fresh directory', async () => {
   assert.deepEqual((await readdir(path.join(dest, 'Tests/Harness/memory'))).sort(), [
     'CaptureJournalWorker.swift', 'CaptureJournalWorkerTests.swift', 'PrivateMemoryProjectionTests.swift', 'ProjectionUniqueJSON.swift',
     'ProjectionWorker.swift', 'capture-materializer.mjs', 'kernel-notes-worker.mjs',
-    'kernel-recall-worker.mjs', 'kernel-write-worker.mjs', 'private-json.mjs', 'projection-worker.mjs'
+    'kernel-recall-worker.mjs', 'kernel-write-worker.mjs', 'owner-capture.mjs', 'private-json.mjs', 'projection-worker.mjs'
   ]);
   const publisher = 'script/provision_immutable_recall_ci.sh';
   assert.deepEqual(await readFile(path.join(dest, publisher)), execFileSync('git', ['show', sha + ':' + publisher], { cwd: root }));
@@ -61,4 +61,12 @@ test('the publisher refuses local use and invalid selectors before any privilege
     assert.equal(invoke(['--captured-session', id, invalid, id]), '');
   }
   assert.equal(invoke(['--captured-session', id]), '');
+});
+
+test('provisionamento do bridge recusa ambiente local e destino externo sem privilégio', () => {
+  for (const args of [[], ['/private/var/nh-bridge.abcdefgh']]) {
+    assert.throws(() => execFileSync('/bin/sh', ['script/provision_immutable_bridge_ci.sh', ...args],
+      { env:{}, input:'synthetic', stdio:'pipe', timeout:3000 }), err =>
+      err.status === 2 && err.stdout.length === 0 && err.stderr.length === 0);
+  }
 });
