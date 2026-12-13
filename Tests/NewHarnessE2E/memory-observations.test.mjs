@@ -29,7 +29,8 @@ function fixture(crossUID = false) {
       clients:['js','swift'], revoked_read_denied:true, separate_principals:true},
     authorized_writes:[...writeCases], kernel_project_read:[...recallCases], bound_descriptor:[...descriptorCases],
     journal_stage:[...captureCases], capture_files:[...captureFileCases], committed_replay:[...captureReplayCases],
-    capture_resume:{owner_clients:['js','swift'], exclusive_writer:true, terminal_integrity:true, denied:resumeDenials}, reconciliation_writer_reserved:true, reconciliation_denials:[...reconcileCases]
+    capture_resume:{owner_clients:['js','swift'], exclusive_writer:true, terminal_integrity:true,
+        guarded_ack:true, owner_recall:true, denied:resumeDenials}, reconciliation_writer_reserved:true, reconciliation_denials:[...reconcileCases]
   };
 }
 const denied = fn => assert.throws(fn, {message:'observações de memória inválidas'});
@@ -71,6 +72,7 @@ test('recusa campos extras, alterações de evidência e listas incompletas ou r
     x => {x.committed_recall.activation_checked = true;}, x => {x.historical_delivery.single_use = false;},
     x => {x.guarded_projection.edited_note_revision = 1;}, x => {x.reconciliation_writer_reserved = false;},
     x => {x.capture_resume.owner_clients.pop();}, x => {x.capture_resume.terminal_integrity = false;},
+    x => {x.capture_resume.guarded_ack = false;}, x => {x.capture_resume.owner_recall = false;},
     x => {x.capture_resume.exclusive_writer = false;}, x => {delete x.capture_resume.exclusive_writer;},
     x => {x.guarded_projection.clients = ['swift','js'];}
   ]) {

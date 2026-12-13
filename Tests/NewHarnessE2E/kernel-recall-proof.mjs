@@ -59,8 +59,10 @@ export const capturePublicationDenials = Object.freeze([
   'pending', 'revoked', 'archive_tamper', 'session_tamper', 'ledger_tamper', 'receipt_swapped',
   'effect_swapped', 'result_swapped', 'command_changed', 'canceled'
 ]);
-export const hostedCaptureTests = Object.freeze(['js', 'swift'].map(client =>
-  'TestCaptureProcessReplay/' + client + '/reconcile_lost_ack/published_cross_uid'));
+export const hostedCaptureTests = Object.freeze(['js', 'swift'].flatMap(client => [
+  'TestCaptureProcessReplay/' + client + '/reconcile_lost_ack/published_cross_uid',
+  'TestCaptureOwnerClientRecall/' + client + '/published_cross_uid'
+]));
 export const reconcileCases = Object.freeze([
   'pending_journal', 'revoked', 'association_aba', 'stale_generation', 'changed_session', 'missing_ledger', 'canceled_verification'
 ]);
@@ -96,6 +98,13 @@ export const requiredRecallTests = Object.freeze([
   ...['TestCaptureTerminalReplayRejectsTamper', 'TestCaptureResumeTerminalReplayRejectsTamper']
     .flatMap(test => [test, ...['session', 'receipts', 'inventory'].map(name => test + '/' + name)]),
   'TestCaptureOwnerClientResume', 'TestCaptureOwnerClientResume/js', 'TestCaptureOwnerClientResume/swift',
+  'TestCaptureOwnerClientRecall',
+  ...['js', 'swift'].flatMap(client => ['TestCaptureOwnerClientRecall/' + client,
+    'TestCaptureOwnerClientRecall/' + client + '/committed_recall']),
+  'TestDeliverCaptureAck',
+  ...['valid', 'revoked_before_ack', 'tampered_archive', 'tampered_session', 'tampered_receipts',
+    'wrong_receipt', 'wrong_effect', 'wrong_result', 'wrong_keys', 'canceled_callback']
+    .map(name => 'TestDeliverCaptureAck/' + name),
   'TestCaptureResumeRechecksFilesBeforeSettlement', 'TestCaptureResumeRefuses',
   ...resumeDenials.map(name => 'TestCaptureResumeRefuses/' + name),
   'TestCaptureProcessReplay', ...captureReplayCases.map(part => 'TestCaptureProcessReplay/' + part),

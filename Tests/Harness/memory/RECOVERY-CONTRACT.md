@@ -41,6 +41,8 @@ Cada operação de captura usa um descritor independente do mesmo diretório com
 
 Na prova privada, a porta `submitCapture` dos clientes JS e Swift encaminha o comando ao Kernel. Nenhum cliente recebe os dois tokens nem o caminho do store. Um erro não aciona o escritor local. JS e Swift participam como redutores. A decisão não autoriza uma rota pública, lotes posteriores, consumo automático de journals ou migração de dados legados.
 
+A confirmação no ledger e a entrega ao cliente são operações distintas. Para devolver as chaves, `DeliverCaptureAck` readquire a trava e os grants, revalida o vínculo, os IDs, o recibo e os arquivos sob reserva SQLite. A callback recebe apenas as chaves verificadas e deve conferir a autorização imediatamente antes de escrever. A perda de autorização nesse intervalo impede a resposta e preserva o commit.
+
 ### Entrega do lote confirmado ao leitor privado
 
 O host pode pedir `DeliverCommittedCapture` com o comando original e o recibo confirmado do primeiro lote. A autoridade de escrita revalida principal, ambiente, projeto, thread e geração, reserva a escrita no SQLite e verifica o efeito concluído, o resultado, o arquivo da intenção, a lista de chaves e os bytes de cada sessão. O redutor é executado para comparação em memória. Essa verificação não reabre a escrita nem refaz a captura.

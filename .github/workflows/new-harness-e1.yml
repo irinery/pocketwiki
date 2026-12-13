@@ -299,6 +299,8 @@ jobs:
             jq -ce 'select(.version==2 and .status=="partial" and .gate_passed==false and .observations.immutable_cross_uid==true
                  and .observations.capture_resume.owner_clients==["js","swift"]
                  and .observations.capture_resume.terminal_integrity==true
+                 and .observations.capture_resume.guarded_ack==true
+                 and .observations.capture_resume.owner_recall==true
                  and .observations.capture_resume.exclusive_writer==true
                  and .observations.committed_recall.cross_uid==true
                  and .observations.committed_recall.clients==["js","swift"]
@@ -313,6 +315,7 @@ jobs:
                  | {scenario,immutable_cross_uid:.observations.immutable_cross_uid,
                     owner_resume:.observations.capture_resume.owner_clients,terminal_integrity:.observations.capture_resume.terminal_integrity,
                     exclusive_writer:.observations.capture_resume.exclusive_writer,
+                    guarded_ack:.observations.capture_resume.guarded_ack,owner_recall:.observations.capture_resume.owner_recall,
                     committed_cross_uid:.observations.committed_recall.clients,activation_checked:.observations.committed_recall.activation_checked,
                     swift_replay:.observations.swift_replay.applied,edited_revision:.observations.guarded_projection.edited_note_revision}' \
               "$partial/0013/service-0013.partial.json" || failed=1
