@@ -3,6 +3,10 @@ import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { providerArtifact, validateProvidersArtifact } from './providers-proof.mjs';
 import { readDependencyPins } from './dependency-pins.mjs';
+import { mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { auditE2Group, aggregateReportFiles } from './gate-aggregator.mjs';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -47,4 +51,25 @@ test('providers require hosted macOS/Linux agents and current owner/client execu
     modify(proof);
     assert.throws(() => check(Buffer.from(JSON.stringify(proof) + '\n')));
   }
+});
+
+test('provider-only audit rereads evidence and cannot satisfy the service group or E2', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'nh-provider-audit-'));
+  const file = join(dir, 'report.json');
+  const proof = 'provider.json';
+  const bytes = providerArtifact(identity, nonce, live);
+  const row = {
+    id: 'SERVICE-0003', surface: 'service', status: 'passed', artifact_paths: [proof],
+    providers_nonce: nonce, providers_proof_path: proof,
+    providers_proof_sha256: createHash('sha256').update(bytes).digest('hex')
+  };
+  await writeFile(join(dir, proof), bytes);
+  await writeFile(file, JSON.stringify({ ...report, version: '0.2.0', stage: 'E2', exit_code: 0, cases: [row] }));
+  const result = await auditE2Group('provider-only', [file], identity);
+  assert.deepEqual(result.verified_pairs, ['SERVICE-0003/service']);
+  assert.equal(result.gate_passed, false);
+  await assert.rejects(auditE2Group('service', [file], identity), /coverage mismatch/);
+  await assert.rejects(aggregateReportFiles('E2', [file], identity), /missing required/);
+  await writeFile(join(dir, proof), '{}');
+  await assert.rejects(auditE2Group('provider-only', [file], identity), /digest/);
 });

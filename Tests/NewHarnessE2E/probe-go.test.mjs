@@ -98,6 +98,16 @@ test('provider failure stage requires an exact allowlisted marker in the failed 
   assert.equal(classify(marker.replace('stream closed before ready', 'compile timeout')), failure + ' swift_compile_timeout');
   const helper = marker.replace('provider_owner_wiki_client_test.go:98', 'provider_session_middleware_test.go:1139');
   assert.equal(classify(helper + '\n'), failure + ' swift_stream_closed');
+  const diagnostic = helper.replace('provider Swift stream closed before ready',
+    'provider swift owner diagnostic: projection_snapshot http_unavailable');
+  assert.equal(classify(diagnostic + '\n'), failure + ' swift_projection_snapshot_http_unavailable');
+  assert.equal(classify(diagnostic.replace('projection_snapshot', 'secret')), failure);
+  assert.equal(classify(diagnostic.replace('http_unavailable', 'unknown')), failure);
+  assert.equal(classify(diagnostic + ' extra'), failure);
+  assert.equal(classify(diagnostic, js), failure);
+  assert.equal(goFailureCategory({
+    ...stream([event('output', js, diagnostic), event('fail', js)]), status: 1
+  }, expected), 'fail ' + pkg + '/' + js);
   assert.equal(classify(helper.replace('session_middleware', 'other')), failure);
   assert.equal(classify(helper + ' /private/secret'), failure);
   assert.equal(classify(marker + ' /private/secret'), failure);

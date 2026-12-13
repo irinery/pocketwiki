@@ -7,6 +7,10 @@ on:
         description: Check E2 service and UI scenarios against pinned dependencies
         type: boolean
         default: false
+      provider_only:
+        description: Diagnose SERVICE-0003 alone on the E2 service runner (no group verdict)
+        type: boolean
+        default: false
   push:
     branches:
       - codex/nh-e1-integration
@@ -16,7 +20,7 @@ permissions:
 
 jobs:
   linux-regression:
-    if: ${{ !inputs.inherited_e2 }}
+    if: ${{ !inputs.inherited_e2 && !inputs.provider_only }}
     name: Linux regression (Node and Go)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -94,7 +98,7 @@ jobs:
         run: sh script/build_nh00_matrix.sh
 
   e0:
-    if: ${{ !inputs.inherited_e2 }}
+    if: ${{ !inputs.inherited_e2 && !inputs.provider_only }}
     name: Cumulative E1 (service, web, macOS)
     runs-on: macos-15
     timeout-minutes: 120
@@ -174,15 +178,15 @@ jobs:
           retention-days: 14
 
   inherited-e2:
-    if: github.event_name == 'workflow_dispatch' && inputs.inherited_e2
+    if: github.event_name == 'workflow_dispatch' && (inputs.inherited_e2 || inputs.provider_only)
     name: E2 / ${{ matrix.scenario }}
     # The Darwin live-object reader requires O_UNIQUE and O_RESOLVE_BENEATH.
-    runs-on: ${{ matrix.scenario == 'CONTRACT-00' && 'macos-26' || 'macos-15' }}
+    runs-on: ${{ matrix.scenario != 'macos' && 'macos-26' || 'macos-15' }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        scenario: [macos, CONTRACT-00]
+        scenario: ${{ fromJSON(inputs.provider_only && '["SERVICE-0003"]' || '["macos","CONTRACT-00"]') }}
     env:
       POCKETKERNEL_NH00_ROOT: ${{ github.workspace }}/.build/dependencies/pocketkernel
       MIDDLEWAREAUTH_NHTEST_ROOT: ${{ github.workspace }}/.build/dependencies/middlewareAuth
@@ -222,7 +226,10 @@ jobs:
         env:
           SCENARIO: ${{ matrix.scenario }}
         run: |
-          if [ "$SCENARIO" = CONTRACT-00 ]; then
+          if [ "$SCENARIO" = SERVICE-0003 ]; then
+            sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
+            exit 0
+          elif [ "$SCENARIO" = CONTRACT-00 ]; then
             sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
             cc -std=c11 -Wall -Wextra -Werror src/harness/composer/secure-read.c -o "$RUNNER_TEMP/composer-reader"
             "$RUNNER_TEMP/composer-reader" --probe || { echo 'SERVICE-0005 reader protections unavailable'; exit 2; }
@@ -231,6 +238,7 @@ jobs:
           fi
           sh scripts/install-xcodegen-ci.sh
       - name: Run isolated E2 scenario
+        if: matrix.scenario != 'SERVICE-0003'
         env:
           SCENARIO: ${{ matrix.scenario }}
         run: |
@@ -244,8 +252,9 @@ jobs:
         if: "!cancelled() && matrix.scenario == 'macos' && steps.pins.outcome == 'success'"
         run: node Tests/NewHarnessE2E/runner.mjs --stage E2 --surface web --retain-workdir --report-dir "$RUNNER_TEMP/nh-inherited-e2/web"
       - name: Check pinned service integrations and partial probes
-        if: "!cancelled() && matrix.scenario == 'CONTRACT-00' && steps.pins.outcome == 'success'"
+        if: "!cancelled() && matrix.scenario != 'macos' && steps.pins.outcome == 'success'"
         env:
+          SCENARIO: ${{ matrix.scenario }}
           TMPDIR: /tmp
           GOWORK: 'off'
           GOENV: 'off'
@@ -260,6 +269,10 @@ jobs:
           GOMODCACHE=$(go env GOMODCACHE)
           export GOCACHE GOMODCACHE
           reports="$RUNNER_TEMP/nh-inherited-e2"
+          if [ "$SCENARIO" = SERVICE-0003 ]; then
+            exec node Tests/NewHarnessE2E/runner.mjs --stage E2 --surface service --only-service SERVICE-0003 \
+              --retain-workdir --report-dir "$reports/0003"
+          fi
           failed=0
           for id in 0002 0006 0007 0005 0003; do
             node Tests/NewHarnessE2E/runner.mjs --stage E2 --surface service --only-service "SERVICE-$id" \
@@ -290,8 +303,10 @@ jobs:
           if node Tests/NewHarnessE2E/service-probes.mjs --report-dir "$partial/0016" --only-service SERVICE-0016; then
             jq -ce 'select(.status=="partial" and .gate_passed==false and .observations.client_preview.exact_bytes==true
                  and .observations.client_preview.revoked_approval_denied==true
-                 and .observations.bridge_bootstrap.pin_mismatch_denied==true)
-                 | {scenario,exact_bytes:.observations.client_preview.exact_bytes,export_count:.observations.client_preview.export_count,pin_mismatch_denied:.observations.bridge_bootstrap.pin_mismatch_denied}' \
+                 and .observations.bridge_bootstrap.pin_mismatch_denied==true
+                 and .observations.bridge_bootstrap.child_exit_no_tcp==true)
+                 | {scenario,exact_bytes:.observations.client_preview.exact_bytes,export_count:.observations.client_preview.export_count,pin_mismatch_denied:.observations.bridge_bootstrap.pin_mismatch_denied,
+                    child_exit_no_tcp:.observations.bridge_bootstrap.child_exit_no_tcp}' \
               "$partial/0016/service-0016.partial.json" || failed=1
           else
             failed=1
@@ -301,13 +316,15 @@ jobs:
         env:
           SCENARIO: ${{ matrix.scenario }}
         run: |
+          shopt -s nullglob
           node --input-type=module - "$RUNNER_TEMP"/nh-inherited-e2/e2-*.json "$RUNNER_TEMP"/nh-inherited-e2/*/e2-*.json <<'NODE'
           import { targetIdentity, auditE2Group, assertPinnedDependencies } from './Tests/NewHarnessE2E/gate-aggregator.mjs';
           import { readDependencyPins } from './Tests/NewHarnessE2E/dependency-pins.mjs';
           const { POCKETKERNEL_NH00_ROOT, MIDDLEWAREAUTH_NHTEST_ROOT, GITHUB_SHA, SCENARIO } = process.env;
           const target = await targetIdentity(process.cwd(), POCKETKERNEL_NH00_ROOT, MIDDLEWAREAUTH_NHTEST_ROOT, GITHUB_SHA, 'E2');
           assertPinnedDependencies(target, await readDependencyPins(process.cwd(), 'E2'));
-          const result = await auditE2Group(SCENARIO === 'macos' ? 'ui' : 'service', process.argv.slice(2), target);
+          const group = { macos:'ui', 'CONTRACT-00':'service', 'SERVICE-0003':'provider-only' }[SCENARIO];
+          const result = await auditE2Group(group, process.argv.slice(2), target);
           console.log(JSON.stringify(result));
           NODE
       # Keep private checkout contents, raw logs and UI attachments off the public artifact store.

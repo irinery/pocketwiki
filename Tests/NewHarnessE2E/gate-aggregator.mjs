@@ -128,7 +128,7 @@ export async function auditE2Group(group, reportPaths, target) {
     ? ['LEGACY-00/web', 'LEGACY-00/macos', 'UI-0002/web', 'UI-0002/macos']
     : group === 'service'
       ? ['CONTRACT-00', 'SERVICE-0002', ...serviceVerifiers.keys()].map(id => id + '/service')
-      : undefined;
+      : group === 'provider-only' ? ['SERVICE-0003/service'] : undefined;
   if (!required) throw new Error('unknown E2 group');
   const { reports, matrix, verified } = await readVerifiedReports(reportPaths, target);
   const { actual, identity } = validateRows('E2', reports, matrix);

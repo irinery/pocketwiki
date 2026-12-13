@@ -23,6 +23,18 @@ const clientStages = new Map([
   ['provider client start failed', 'start_failed']
 ]);
 
+// Swift exits with a private code. Only the finite set decoded by the Go
+// parent may reach CI, and only on the Swift subtest.
+const swiftStages = new Map();
+for (const stage of ['bootstrap', 'schema', 'initial_snapshot', 'seed_submit', 'seed_duplicate', 'seed_result',
+  'stream_open', 'projection_snapshot', 'live_submit', 'live_duplicate', 'live_result',
+  'projection_replay', 'projection_contents', 'revocation_snapshot']) {
+  for (const cause of ['invariant', 'transport', 'transport_timeout', 'http_bad_request', 'http_forbidden',
+    'http_not_found', 'http_conflict', 'http_unavailable', 'http_other', 'http_rate_limited']) {
+    swiftStages.set('provider swift owner diagnostic: ' + stage + ' ' + cause, 'swift_' + stage + '_' + cause);
+  }
+}
+
 // The expected suite is fixed by the runner. Never echo untrusted event
 // output, unknown identifiers or the child's error text into the job log.
 export function goFailureCategory(result, expected) {
@@ -36,8 +48,9 @@ export function goFailureCategory(result, expected) {
         /^TestProviderSessionWithMiddlewareProcess\/WikiOwnerFlow-(?:js|swift)$/.test(event.Test) &&
         typeof event.Output === 'string') {
       // Go attributes Fatal calls in t.Helper() to the parent test file.
-      const label = /^\s*provider_(?:owner_wiki_client|session_middleware)_test\.go:\d+: ([a-zA-Z ]{1,70})\n?$/.exec(event.Output)?.[1];
-      if (clientStages.has(label)) stages.set(event.Test, clientStages.get(label));
+      const label = /^\s*provider_(?:owner_wiki_client|session_middleware)_test\.go:\d+: ([a-zA-Z _:]{1,80})\n?$/.exec(event.Output)?.[1];
+      const stage = clientStages.get(label) ?? (event.Test.endsWith('-swift') && swiftStages.get(label));
+      if (stage) stages.set(event.Test, stage);
     }
     if (!['fail', 'skip', 'build-fail'].includes(event?.Action)) continue;
     for (const [pkg, tests] of Object.entries(expected)) {

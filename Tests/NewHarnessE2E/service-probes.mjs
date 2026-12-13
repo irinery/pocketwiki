@@ -184,7 +184,8 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
   step = 'host privado, exportação aprovada e replay de diagnóstico';
   const wiki = await prepareDiagnosticsSources(root, identity.pocketwiki_sha, path.join(home, 'wiki'), deadline);
   const observations = await observeDiagnostics({ home, binary, binarySHA256: localDigest, identity, runHost: env =>
-    tests({ 'harness/diagnostics': ['TestManagedBridgeProductionBootstrap', 'TestManagedBridgeProductionBootstrap/pin_mismatch'],
+    tests({ 'harness/diagnostics': ['TestManagedBridgeProductionBootstrap', 'TestManagedBridgeProductionBootstrap/pin_mismatch',
+        'TestManagedBridgeChildExitBeforeBootstrap'],
       'internal/harnessauth': ['TestHealthHostWithPrivateMiddleware', 'TestHealthHostWithPrivateMiddleware/R1Client',
       'TestHealthHostWithPrivateMiddleware/VersionNegotiation', 'TestDiagnosticsR1Server', 'TestDiagnosticsPicker', 'TestDiagnosticsExportRecoversLostACK'],
       'internal/harnessdiagnostics':['TestSnapshotQueryPrivateHTTP',
@@ -200,7 +201,7 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
   if (redaction.status !== 0 || redaction.error || redaction.stderr !== '' ||
       redaction.stdout !== observations.export_hash + '\n') throw new Error();
   return { observations: { ...observations, unsupported_logs_excluded:true, requested_logs_marked_truncated:true, binary_sha256: localDigest, guarded_export: true, recovered_export_after_restart: true, byte_limit: true,
-      bridge_bootstrap: { authorized_status: 200, rejected_status: 401, unsafe_environment_denied: true, pin_mismatch_denied: true },
+      bridge_bootstrap: { authorized_status: 200, rejected_status: 401, unsafe_environment_denied: true, pin_mismatch_denied: true, child_exit_no_tcp: true },
       negotiation: { incompatible_status:426, legacy_before:200, legacy_after:200, ledger_unchanged:true },
       client_preview: { independent_approval: true, exact_bytes: true, report_count: 2, export_count: 1, revoked_approval_denied: true },
       snapshot_query: { private_http: true, saved_preview: true, unauthorized_run: 403, null_run: 400, revoked_during_request: true },

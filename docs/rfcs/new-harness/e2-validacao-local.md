@@ -408,3 +408,17 @@ O probe 0013 exige que os redutores JS e Swift sobrevivam a duas interrupções.
 Localmente, a cópia privada de teste permite verificar os bytes e o resultado do recall. O host recusa tratá-la como árvore imutável. Somente o workflow no Mac descartável exige também os dois subtestes `published_cross_uid`, publica os bytes da sessão efetivamente capturada e verifica a recusa de alteração do recibo, troca de conteúdo com mesmo tamanho e mudança de geração. A saída pública contém somente os nomes dos dois clientes que passaram. A prova com duas árvores sintéticas independentes continua cobrindo a separação de projetos.
 
 No probe 0003, o cliente Swift de teste encerra com falha se o stream terminar antes da barreira de prontidão. Após a revogação, o fechamento continua obrigatório. O runner usa uma lista fechada de etapas para distinguir falhas do compilador, da barreira inicial e da revogação sem imprimir dados do processo. Os limites de compilação e execução do cliente permanecem em 20 e 70 segundos.
+
+### Diagnóstico isolado de providers e saída do bridge
+
+Para investigar o cliente Swift com os mesmos pins da matriz, execute na branch de trabalho publicada o comando abaixo.
+
+```sh
+gh workflow run new-harness-e1.yml -R irinery/pocketwiki --ref codex/e2-consolidacao -f provider_only=true
+```
+
+Esse modo usa o runner de serviços macOS 26 e executa apenas `SERVICE-0003`. A auditoria `provider-only` relê os bytes do artefato, verifica a identidade e devolve `gate_passed=false`. O modo prevalece se os dois parâmetros forem enviados juntos. Use somente `inherited_e2=true` para executar os dois grupos.
+
+Antes de `READY`, o cliente Swift sinaliza etapa e causa por código privado de saída. O Go converte o código em rótulo estático e o Wiki aceita somente combinações conhecidas do subteste Swift. O host continua descartando stderr. A captura do snapshot consulta cada par de provider e conta uma vez por fase de leitura na mesma transação. A página e a publicação consultam a autorização novamente.
+
+A prova parcial de `SERVICE-0016` exige também `TestManagedBridgeChildExitBeforeBootstrap`. O filho anuncia uma porta sintética por FD 3, confere que o FD 4 ainda está vazio e encerra. Um listener de teste reocupa a porta antes da tentativa de envio. O probe precisa falhar sem abrir nenhuma conexão TCP. O teste cobre a saída do filho e a ausência de fallback. A substituição do executável entre a verificação e o lançamento por caminho continua fora dessa prova.
