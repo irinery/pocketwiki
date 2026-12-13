@@ -1,3 +1,4 @@
+import { DEFAULT_FIXTURE_SEED } from '../Harness/runtime/fixture-identities.mjs';
 import { validateProvidersArtifact } from './providers-proof.mjs';
 import { validateWorkspacesArtifact } from './workspaces-proof.mjs';
 import { validatePermissionsArtifact } from './permissions-proof.mjs';
@@ -33,7 +34,7 @@ export function assertUIHostIdentity(host, expected) {
   }
 }
 
-export async function aggregateReportFiles(stage, reportPaths, target) {
+async function readVerifiedReports(reportPaths, target) {
   if (!target) throw new Error('target build identity is required');
   const matrix = JSON.parse(await readFile(matrixPath, 'utf8'));
   const verified = new WeakSet();
@@ -43,6 +44,11 @@ export async function aggregateReportFiles(stage, reportPaths, target) {
     await verifyArtifacts(reportPath, report, verified);
     return report;
   }));
+  return { reports, matrix, verified };
+}
+
+export async function aggregateReportFiles(stage, reportPaths, target) {
+  const { reports, matrix, verified } = await readVerifiedReports(reportPaths, target);
   const result = aggregateVerified(stage, reports, matrix, verified);
   assertSameIdentity(target, result);
   return result;
@@ -52,7 +58,7 @@ export function aggregateReports(stage, reports, matrix) {
   return aggregateVerified(stage, reports, matrix, new WeakSet());
 }
 
-function aggregateVerified(stage, reports, matrix, verified) {
+function validateRows(stage, reports, matrix) {
   const targetStage = parseStage(stage);
   if (!Array.isArray(reports) || reports.length === 0) throw new Error('at least one shard report is required');
 
@@ -112,6 +118,33 @@ function aggregateVerified(stage, reports, matrix, verified) {
     }
   }
 
+  return { identity, actual, expected };
+}
+
+// CI runners have independent private filesystems. Validate the files before
+// each runner exits, without issuing a cumulative receipt or accepting probes.
+export async function auditE2Group(group, reportPaths, target) {
+  const required = group === 'ui'
+    ? ['LEGACY-00/web', 'LEGACY-00/macos', 'UI-0002/web', 'UI-0002/macos']
+    : group === 'service'
+      ? ['CONTRACT-00', 'SERVICE-0002', ...serviceVerifiers.keys()].map(id => id + '/service')
+      : undefined;
+  if (!required) throw new Error('unknown E2 group');
+  const { reports, matrix, verified } = await readVerifiedReports(reportPaths, target);
+  const { actual, identity } = validateRows('E2', reports, matrix);
+  assertSameIdentity(target, identity);
+  if (identity.seed !== DEFAULT_FIXTURE_SEED || reports.some(report => !report.cases.length) ||
+      actual.size !== required.length || required.some(key => !actual.has(key))) {
+    throw new Error('E2 group coverage mismatch');
+  }
+  for (const row of actual.values()) {
+    if (serviceVerifiers.has(row.id) && !verified.has(row)) throw new Error('unverified service');
+  }
+  return { group, verified_pairs: required, ...identity, gate_passed: false };
+}
+
+function aggregateVerified(stage, reports, matrix, verified) {
+  const { identity, actual, expected } = validateRows(stage, reports, matrix);
   const missing = [...expected.keys()].filter((key) => !actual.has(key));
   if (missing.length) throw new Error('missing required scenario/surface pairs: ' + missing.join(', '));
   // Only file verification can authorize a service row. Plain reports cannot.

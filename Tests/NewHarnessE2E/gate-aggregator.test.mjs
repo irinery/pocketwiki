@@ -6,7 +6,7 @@ import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import os from 'node:os';
 import path from 'node:path';
 import matrix from '../../docs/rfcs/new-harness/matriz-verificacao.json' with { type: 'json' };
-import { aggregateReportFiles, aggregateReports, targetIdentity, assertSameIdentity, assertPinnedDependencies, fixtureDigest } from './gate-aggregator.mjs';
+import { auditE2Group, aggregateReportFiles, aggregateReports, targetIdentity, assertSameIdentity, assertPinnedDependencies, fixtureDigest } from './gate-aggregator.mjs';
 
 const sha1 = 'a'.repeat(40);
 const sha256 = 'b'.repeat(64);
@@ -288,4 +288,20 @@ test('active dependency pins are mandatory and exact', () => {
   assert.doesNotThrow(() => assertPinnedDependencies(identity, pins));
   assert.throws(() => assertPinnedDependencies({ ...identity, pocketkernel_sha: 'f'.repeat(40) }, pins), /pin mismatch/);
   assert.throws(() => assertPinnedDependencies(identity, ''), /pin mismatch/);
+});
+
+test('isolated E2 audit requires exact coverage and the current checkout before returning a summary', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'nh-e2-audit-'));
+  const file = path.join(dir, 'contract.json');
+  await mkdir(path.join(dir, 'service'));
+  await writeFile(path.join(dir, 'service/junit.xml'), '<testsuite/>');
+  const contract = { ...reports()[0], stage: 'E2' };
+  await writeFile(file, JSON.stringify(contract));
+  await assert.rejects(auditE2Group('all', [file], identity), /unknown E2 group/);
+  await assert.rejects(auditE2Group('service', [file], identity), /coverage mismatch/);
+  await assert.rejects(auditE2Group('ui', [file], identity), /coverage mismatch/);
+  await assert.rejects(auditE2Group('service', [file], { ...identity, pocketwiki_sha: 'f'.repeat(40) }), /target build mismatch/);
+  await assert.rejects(auditE2Group('service', [file, file], identity), /duplicate/);
+  await writeFile(file, JSON.stringify({ ...contract, cases: undefined, status: 'partial', gate_passed: false }));
+  await assert.rejects(auditE2Group('service', [file], identity), /cases must be an array/);
 });

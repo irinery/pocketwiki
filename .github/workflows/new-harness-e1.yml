@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       inherited_e2:
-        description: Check inherited macOS and contract scenarios against the E2 pins
+        description: Check E2 service and UI scenarios against pinned dependencies
         type: boolean
         default: false
   push:
@@ -231,11 +231,54 @@ jobs:
             *) exit 2 ;;
           esac
           node Tests/NewHarnessE2E/runner.mjs --stage E2 "$@" --retain-workdir --report-dir "$RUNNER_TEMP/nh-inherited-e2"
+      - name: Run Chromium with the same revisions
+        if: "!cancelled() && matrix.scenario == 'macos' && steps.pins.outcome == 'success'"
+        run: node Tests/NewHarnessE2E/runner.mjs --stage E2 --surface web --retain-workdir --report-dir "$RUNNER_TEMP/nh-inherited-e2/web"
+      - name: Check pinned service integrations and partial probes
+        if: "!cancelled() && matrix.scenario == 'CONTRACT-00' && steps.pins.outcome == 'success'"
+        env:
+          TMPDIR: /tmp
+          GOWORK: 'off'
+          GOENV: 'off'
+          GOTOOLCHAIN: go1.26.0
+          GOTELEMETRY: 'off'
+        run: |
+          # Provision runner-local Go caches before the offline probes.
+          for source in "$POCKETKERNEL_NH00_ROOT" "$MIDDLEWAREAUTH_NHTEST_ROOT"; do
+            (cd "$source" && go mod download && git diff --quiet)
+          done
+          GOCACHE=$(go env GOCACHE)
+          GOMODCACHE=$(go env GOMODCACHE)
+          export GOCACHE GOMODCACHE
+          reports="$RUNNER_TEMP/nh-inherited-e2"
+          failed=0
+          for id in 0002 0006 0007 0005 0003; do
+            node Tests/NewHarnessE2E/runner.mjs --stage E2 --surface service --only-service "SERVICE-$id" \
+              --retain-workdir --report-dir "$reports/$id" || failed=1
+          done
+          partial=$(mktemp -d "$TMPDIR/nh-e2-XXXXXXXX")
+          for id in 0013 0016; do
+            node Tests/NewHarnessE2E/service-probes.mjs --only-service "SERVICE-$id" --report-dir "$partial/$id" || failed=1
+          done
+          exit "$failed"
+      - name: Verify artifacts and identities on the producing runner
+        env:
+          SCENARIO: ${{ matrix.scenario }}
+        run: |
+          node --input-type=module - "$RUNNER_TEMP"/nh-inherited-e2/e2-*.json "$RUNNER_TEMP"/nh-inherited-e2/*/e2-*.json <<'NODE'
+          import { targetIdentity, auditE2Group, assertPinnedDependencies } from './Tests/NewHarnessE2E/gate-aggregator.mjs';
+          import { readDependencyPins } from './Tests/NewHarnessE2E/dependency-pins.mjs';
+          const { POCKETKERNEL_NH00_ROOT, MIDDLEWAREAUTH_NHTEST_ROOT, GITHUB_SHA, SCENARIO } = process.env;
+          const target = await targetIdentity(process.cwd(), POCKETKERNEL_NH00_ROOT, MIDDLEWAREAUTH_NHTEST_ROOT, GITHUB_SHA, 'E2');
+          assertPinnedDependencies(target, await readDependencyPins(process.cwd(), 'E2'));
+          const result = await auditE2Group(SCENARIO === 'macos' ? 'ui' : 'service', process.argv.slice(2), target);
+          console.log(JSON.stringify(result));
+          NODE
       # Keep private checkout contents, raw logs and UI attachments off the public artifact store.
       - name: Summarize test results
         if: always()
         run: |
-          for report in "$RUNNER_TEMP"/nh-inherited-e2/e2-*.json; do
+          for report in "$RUNNER_TEMP"/nh-inherited-e2/e2-*.json "$RUNNER_TEMP"/nh-inherited-e2/*/e2-*.json; do
             test -f "$report" || continue
             jq '{stage, pocketwiki_sha, pocketkernel_sha, middlewareauth_sha, fixture_sha256, cases: [.cases[] | {id,surface,status}]}' "$report"
           done

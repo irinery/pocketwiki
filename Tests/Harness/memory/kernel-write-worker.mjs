@@ -1,3 +1,4 @@
+import { parseUnique } from './private-json.mjs';
 // One operation, one trusted private process. The Kernel verifies the grants
 // and association, selects the directory and sends no credentials. The root
 // belongs exclusively to this fixture for the entire operation.
@@ -25,7 +26,7 @@ async function run() {
     if (size > 128 * 1024) throw new Error();
     chunks.push(chunk);
   }
-  const request = JSON.parse(new TextDecoder('utf-8', { fatal:true }).decode(Buffer.concat(chunks)));
+  const request = parseUnique(new TextDecoder('utf-8', { fatal:true }).decode(Buffer.concat(chunks)));
   const { grant, operation } = request;
   const legacy = operation === 'memory.map_legacy';
   if (!legacy && operation !== 'memory.note.put') throw new Error();

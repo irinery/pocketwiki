@@ -9,6 +9,12 @@ const sources = [
   'Tests/Harness/memory/CaptureJournalWorker.swift',
   'Tests/Harness/memory/CaptureJournalWorkerTests.swift',
   'Sources/PocketWikiMac/Services/PocketMemoryStore.swift',
+  'Tests/Harness/memory/kernel-notes-worker.mjs',
+  'Tests/Harness/memory/private-json.mjs',
+  'Tests/Harness/memory/projection-worker.mjs',
+  'src/harness/memory/private-projection.mjs',
+  'src/harness/contracts/validate.mjs',
+  'src/harness/contracts/harness-v1.schema.json',
   'Tests/Harness/memory/kernel-recall-worker.mjs',
   'Tests/Harness/memory/kernel-write-worker.mjs',
   'src/harness/memory/service.mjs',
@@ -24,7 +30,7 @@ export const recallCases = Object.freeze([
 ]);
 
 export const descriptorCases = Object.freeze([
-  'retains_owned_descriptor', 'rejects_swap_between_authorized_projects', 'opt_in_blocks_legacy_callback',
+  'scoped_prompt', 'retains_owned_descriptor', 'rejects_swap_between_authorized_projects', 'opt_in_blocks_legacy_callback',
   'rejects_revoked_project_grant', 'revalidates_generation_after_worker_reply'
 ]);
 
@@ -53,6 +59,12 @@ export const writeCases = Object.freeze([
 
 export const requiredRecallTests = Object.freeze([
   ...writeCases,
+  'TestProjectPromptRejectsInvalidQuestionsBeforeIO', 'TestProjectHistoryRejectsAmbiguousOrPersonalData',
+  'TestProjectPromptTruncatesOnlyWholeHits',
+  'TestProjectNotesAuthority', 'TestProjectNotesAuthority/requires_both_scopes', 'TestProjectNotesAuthority/pinned_actor_and_aggregate',
+  'TestProjectNotesRevocationABA', 'TestProjectNotesDeadlineAndCancellation', 'TestProjectNotesDeliveryBlocksGrantChange',
+  'TestAuthorizedNotesProjectionProcess', 'TestAuthorizedNotesProjectionProcess/same_project_other_principal',
+  'TestAuthorizedNotesProjectionProcess/symlink_root',
   'TestUniqueCaptureJSON', 'TestValidatedCaptureOutputsCanonicalizesReviewedRecords',
   'TestValidatedCaptureOutputsRejectsChangedTranscript', 'TestValidatedCaptureOutputsRejectsInvalidJournal',
   'TestValidatedCaptureOutputsCountsCanonicalBytes',

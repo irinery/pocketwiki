@@ -12,6 +12,7 @@ import { isolatedEnvironment } from './isolated-environment.mjs';
 import { runWithinDeadline } from './deadline-sync.mjs';
 import { fitsProviderSocket, checkProviderOutput, verifyGoTests, verifyProviderClients, verifyLostAck } from './probe-go.mjs';
 import { prepareDiagnosticsSources, prepareRecallSources, recallCases, descriptorCases, writeCases, captureCases, captureFileCases, captureReplayCases, reconcileCases, requiredRecallTests } from './kernel-recall-proof.mjs';
+import { runMemoryProjectionProcessProof } from '../Harness/memory/projection-process-proof.mjs';
 import { runMemoryServiceProof } from './memory-service.mjs';
 import { observeDiagnostics } from './diagnostics-probe.mjs';
 
@@ -47,6 +48,9 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
   if (scenario === 'SERVICE-0013') {
     step = 'captura, recuperação e replay de memória';
     const { checks, additional, missing } = await runMemoryServiceProof({ workDir: path.join(home, 'memory'), deadline, seed });
+    step = 'snapshot, mutação e replay de notas em processos distintos';
+    const projection = await runMemoryProjectionProcessProof({ parent: home, seed });
+    if (Date.now() >= deadline) throw new Error();
     step = 'autorização e associação do Kernel com leitura por descritor';
     const wiki = await prepareRecallSources(root, identity.pocketwiki_sha, path.join(home, 'wiki'), deadline);
     step = 'compilação e validação do redutor Swift de memória';
@@ -62,9 +66,14 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
       if (result.status !== 0) throw new Error();
     }
     step = 'leitura por descritor, gravação e replay com reinício do Kernel';
-    await tests({ 'internal/harnessmemory': requiredRecallTests },
+    await tests({ 'internal/harnessmemory': requiredRecallTests,
+      prompt: ['TestHistoricalMemoryScopeAndLimits'],
+      model: ['TestHistoricalMemoryWire', 'TestHistoricalMemoryWire/openai', 'TestHistoricalMemoryWire/middlewareauth'] },
       { PK_WIKI_DIR: wiki, PK_CAPTURE_SWIFT: swift }, ['-tags', 'nhmemory']);
-    return { observations: { checks, additional, authorized_writes: writeCases, kernel_project_read: recallCases, bound_descriptor: descriptorCases, journal_stage: captureCases,
+    return { observations: { checks, additional, projection,
+      historical_delivery: { separate_user_data: true, question_bound: true, system_unchanged: true, redirects_denied: true },
+      guarded_projection: { pages: 2, boundary: 2, applied: 1, final_notes: 3, revoked_read_denied: true, separate_principals: true },
+      authorized_writes: writeCases, kernel_project_read: recallCases, bound_descriptor: descriptorCases, journal_stage: captureCases,
       capture_files: captureFileCases, committed_replay: captureReplayCases, reconciliation_writer_reserved: true, reconciliation_denials: reconcileCases },
       missing: missing.map(item => item === 'kernel_authorization_and_association' ? 'production_binding_and_capture_authority' : item) };
   }
@@ -115,7 +124,7 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
   step = 'limite em bytes, recusa, expiração e retomada da exportação';
   await tests({
     'harness/diagnostics/testhost': ['TestHealthPreviewUsesRuntimeStoreAndFailsClosed', 'TestHealthPreviewTruncatesAtJSONByteLimit'],
-    'harness/diagnostics': ['TestExportHealthGuardedTruncationAndCollision', 'TestExportHealthGuardedRevocationAndPreview',
+    'harness/diagnostics': ['TestHealthExportOmitsRequestedLogs', 'TestExportHealthGuardedTruncationAndCollision', 'TestExportHealthGuardedRevocationAndPreview',
       'TestExportHealthGuardedRejectsChangedStoredPreview', 'TestExportHealthGuardedExpiryBoundary', 'TestExportHealthGuardedFencedRecovery']
   });
   step = 'host privado, exportação aprovada e replay de diagnóstico';
@@ -123,7 +132,11 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
   const observations = await observeDiagnostics({ home, binary, identity, runHost: env =>
     tests({ 'internal/harnessauth': ['TestHealthHostWithPrivateMiddleware', 'TestHealthHostWithPrivateMiddleware/R1Client',
       'TestHealthHostWithPrivateMiddleware/VersionNegotiation', 'TestDiagnosticsR1Server', 'TestDiagnosticsExportRecoversLostACK'],
-      'internal/harnessdiagnostics':['TestR1GuardedFlush', 'TestR1GuardedFlush/revoked_before_publication',
+      'internal/harnessdiagnostics':['TestSnapshotQueryPrivateHTTP',
+        ...['closed_input', 'closed_input/run_denied', 'closed_input/null_run', 'closed_input/duplicate',
+          'closed_http', 'chunked_limit', 'saved_preview', 'body_timeout', 'revoked_during_request']
+          .map(part => 'TestSnapshotQueryPrivateHTTP/' + part),
+        'TestR1GuardedFlush', 'TestR1GuardedFlush/revoked_before_publication',
         'TestR1GuardedFlush/deadline', 'TestR1GuardedFlush/cancellation'] },
       { ...env, PK_WIKI_DIR: wiki, PK_NODE_BINARY: process.execPath }, ['-tags', 'nhmiddlewareproduction']) });
   step = 'exclusão de campos privados e comparação da prévia com o arquivo aprovado';
@@ -131,8 +144,9 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
     identity.pocketkernel_sha], { cwd:wiki, env:isolatedEnvironment(home), maxBuffer:1024 }, deadline);
   if (redaction.status !== 0 || redaction.error || redaction.stderr !== '' ||
       redaction.stdout !== observations.export_hash + '\n') throw new Error();
-  return { observations: { ...observations, unsupported_logs_excluded:true, binary_sha256: localDigest, guarded_export: true, recovered_export_after_restart: true, byte_limit: true,
+  return { observations: { ...observations, unsupported_logs_excluded:true, requested_logs_marked_truncated:true, binary_sha256: localDigest, guarded_export: true, recovered_export_after_restart: true, byte_limit: true,
       negotiation: { incompatible_status:426, legacy_before:200, legacy_after:200, ledger_unchanged:true },
+      snapshot_query: { private_http: true, saved_preview: true, unauthorized_run: 403, null_run: 400, revoked_during_request: true },
       r1_stream: { authenticated_sse:true, watcher_before_mutation:true, replay_deduplicated:true, revoked_stream_closed:true },
       r1_client: { pages: 2, boundary: 2, scanned: 4, applied: 1, foreign_cursor_denied: true, revoked: true } },
     missing: ['negotiated_log_export', 'run_authorization', 'public_registration', 'production_provisioning'] };
