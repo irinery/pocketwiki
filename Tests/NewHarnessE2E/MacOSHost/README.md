@@ -23,3 +23,11 @@ node Tests/NewHarnessE2E/MacOSHost/run.mjs --result-bundle-path /tmp/legacy00-ma
 Para usar uma instalação sem trocar a seleção global do `xcode-select`, defina `POCKETWIKI_XCODE_DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`.
 
 A lane só deve reportar `passed` se `xcodebuild test` terminar com código zero e o caso `Legacy00UITests/testLegacy00UsesRealAppBridgeAndRestoresAfterRestart` passar, e o log confirmar ao menos uma chamada fixture autenticada contendo o marcador recuperado da wiki. Se Xcode não estiver disponível, reportar indisponível/falha de configuração; não sintetizar resultado aprovado.
+
+Quando mudar os arquivos Swift do app, regenere o projeto de teste com XcodeGen a partir da raiz do repositório e confira o diff do projeto e do scheme antes do commit.
+
+```sh
+host=Tests/NewHarnessE2E/MacOSHost
+xcodegen generate -r . -s "$host/project.yml" -p "$host"
+node --test Tests/NewHarnessE2E/mac-host-sources.test.mjs
+```

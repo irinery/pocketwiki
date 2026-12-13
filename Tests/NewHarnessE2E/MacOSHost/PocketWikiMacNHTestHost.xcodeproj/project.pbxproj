@@ -13,9 +13,11 @@
 		02D6819386F26418CB37E0CE /* PocketWikiMarkdownTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5007F2211BC5A5E1B43A1E0C /* PocketWikiMarkdownTheme.swift */; };
 		0352E975295B09F022DCDBD7 /* LocalAISidePanels.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B991B48A238E3BDC5559EC /* LocalAISidePanels.swift */; };
 		06BE7F93509BF5D0AB746F23 /* WikiGraph.swift in Sources */ = {isa = PBXBuildFile; fileRef = F32EB91589C3F9530650EEBF /* WikiGraph.swift */; };
+		096FD4FA969466DD68586CEE /* ProviderProjection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66BF67ED02E0DEE6B491FE5B /* ProviderProjection.swift */; };
 		0A874416F268D346115FA9EE /* LocalAIEndpointPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C2B1F566D02FEA6B20576DF /* LocalAIEndpointPolicy.swift */; };
 		0B25D777258577F3E27C2BAC /* PocketWikiResourceBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0395842BDB640E5C29DAB0B /* PocketWikiResourceBundle.swift */; };
 		0C86291A015F5445713DEBF2 /* HarnessOperationRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F58FEB66ED63758D9B7F138 /* HarnessOperationRegistry.swift */; };
+		14AD8433B102E1FAF0999D3E /* ComposerDraftStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48A9A8013A402A7FCDD16C86 /* ComposerDraftStore.swift */; };
 		19AADC0650446B586D1F6B1B /* WikiTab.swift in Sources */ = {isa = PBXBuildFile; fileRef = 859DDEF2A3C24240F318DD23 /* WikiTab.swift */; };
 		1A913B1AF971179E1C97FCD2 /* JSONValue.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA5661CE30F03619A965DA71 /* JSONValue.swift */; };
 		1CF00A4994F93E34B685BABC /* WikiIndexer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7109CC66A0C2D0C4B8E39713 /* WikiIndexer.swift */; };
@@ -26,12 +28,15 @@
 		27B2D8C4CC6C480D8E46240C /* LocalAIView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 247E1046D02321E20667075F /* LocalAIView.swift */; };
 		2989E9DBC9E1A47E424756B6 /* MiddlewareAuthAddonManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64845EE0835F1876BA91E5D9 /* MiddlewareAuthAddonManager.swift */; };
 		2D6F0D9C75065CD9DA226CDA /* LocalAIContextBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6D181A3648A8287DDFF10EE /* LocalAIContextBuilder.swift */; };
+		2F26BA922B1A5902761F762F /* PocketMemoryHarnessService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B947FDD1E59CDCFDCDE5022B /* PocketMemoryHarnessService.swift */; };
 		30107EFF42ECB614AAD6084F /* HealthView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEF6F978C487EB1F368A7EA3 /* HealthView.swift */; };
 		33A3D436C47E096CC3A0598D /* LocalAIChatPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 088E9D75C1DD6F698245F2C3 /* LocalAIChatPanel.swift */; };
+		362527D60413D09D5FFA6AC3 /* ComposerWikiSourceSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5E778CB5335A9ABE1332983 /* ComposerWikiSourceSnapshot.swift */; };
 		36782DEA0A7AA246ECB2BC86 /* PocketWikiMCPEvidenceStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59A82203C15909F485F50240 /* PocketWikiMCPEvidenceStatus.swift */; };
 		36FBDBFD6847052FBF79824C /* PocketWikiMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3025D06858FA976A2EF6ABAC /* PocketWikiMacApp.swift */; };
 		37A17D4627EDE029E29CED89 /* ExcalidrawView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACEFC069906C4BFC2823BB5A /* ExcalidrawView.swift */; };
 		38667936641B2C0EB92A17B3 /* LocalAIChatMessage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B1BAC50F9637F371499BB43 /* LocalAIChatMessage.swift */; };
+		3B526FAC3D9C74063C45E055 /* ComposerPrivateUploadPort.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DD3D1DA2125775EA02E598C /* ComposerPrivateUploadPort.swift */; };
 		3C3D6E6257D8BFE117725E0E /* PocketAddonDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6ACD55258D255C5EB8073B50 /* PocketAddonDiagnostics.swift */; };
 		3EF85CC8E05924117D59CD9D /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A896B61888BDF6D41C32E131 /* ContentView.swift */; };
 		3F13CA529C9A67C6E30A6682 /* PocketWikiSolutionIngestion.swift in Sources */ = {isa = PBXBuildFile; fileRef = F687A11D0281CBE8E9019B4A /* PocketWikiSolutionIngestion.swift */; };
@@ -47,8 +52,11 @@
 		514BD26B4C9653D55494D793 /* PocketWikiMac_PocketWikiMac.bundle in Resources */ = {isa = PBXBuildFile; fileRef = 882B09C75C9C4B73009B24BE /* PocketWikiMac_PocketWikiMac.bundle */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		55467AE98765DAA9E192E0F3 /* RuntimePanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E44E239FBD56696373090A2 /* RuntimePanel.swift */; };
 		5739E1037403CDE79FCBAABA /* CanonicalUpdater.swift in Sources */ = {isa = PBXBuildFile; fileRef = 404CE76A792EBC82BF6DB90D /* CanonicalUpdater.swift */; };
+		5F489D4CDE9AEF0AB679FB0D /* ComposerObjectCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 426C16D0E891C3E994C01541 /* ComposerObjectCapture.swift */; };
 		600F99AE7066999A37E5AD31 /* LocalAISidePanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 046AA9E108B067C72F3CD885 /* LocalAISidePanel.swift */; };
 		64167DDA1193430685C5AEC5 /* WikiTabStrip.swift in Sources */ = {isa = PBXBuildFile; fileRef = D72D851E3147873F6C4B7D0A /* WikiTabStrip.swift */; };
+		6541BBF68A64A8D7FB34F4A1 /* ProviderStreamFirst.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE167F4162A2D94FF9DDAFFF /* ProviderStreamFirst.swift */; };
+		6611E91E24F6135C524618FA /* ComposerNativeSelection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E9D70B7FDB70DC3D4BD091D /* ComposerNativeSelection.swift */; };
 		6B09BB2A725B0607531A1FA3 /* WikiFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBC2C78C992F640358E6A062 /* WikiFile.swift */; };
 		6CCBFD741C25259663C396B4 /* WikiHealthIssue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 403EF935FE86A686D0443F44 /* WikiHealthIssue.swift */; };
 		6E77B79B9CC56CCF46C0827B /* InspectorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19832299EE6D325CBCCEBABF /* InspectorView.swift */; };
@@ -98,6 +106,7 @@
 		EB0699EE84E4661B93E34801 /* CanonicalUpdateButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E342F1110E61B4BBE195AF5 /* CanonicalUpdateButton.swift */; };
 		ED1A45EF5AA9CA65B42C4C8D /* PortableConversationStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 931A1DA5A58A715E4343B401 /* PortableConversationStore.swift */; };
 		EFD38D9E881FF1D35C039CE7 /* Legacy00UITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86A4939F8425ABAA2E3AF924 /* Legacy00UITests.swift */; };
+		F25BA5BEE47ED2C599A25B38 /* ComposerSelectionFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72E3E3E7B3650F4254848B64 /* ComposerSelectionFlow.swift */; };
 		F4670E226302316FB15276DB /* PocketWikiRouteBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 609318E0AF35266BC58FEE2A /* PocketWikiRouteBuilder.swift */; };
 		F78A3B96EE9B9B3E07765333 /* ExcalidrawEditorSchemeHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = A33EB41300E2A2F276007D21 /* ExcalidrawEditorSchemeHandler.swift */; };
 		FB34D7FD05B6C99D7EB94520 /* WikiMarkdownFormatter.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5092447AAF9818537CEF82D /* WikiMarkdownFormatter.swift */; };
@@ -144,7 +153,9 @@
 		403EF935FE86A686D0443F44 /* WikiHealthIssue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WikiHealthIssue.swift; sourceTree = "<group>"; };
 		404CE76A792EBC82BF6DB90D /* CanonicalUpdater.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanonicalUpdater.swift; sourceTree = "<group>"; };
 		41F31F7E542778BF0DB8431F /* MapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapView.swift; sourceTree = "<group>"; };
+		426C16D0E891C3E994C01541 /* ComposerObjectCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerObjectCapture.swift; sourceTree = "<group>"; };
 		46A44C62A462AF0D4B6791A2 /* WikiBookmarkStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WikiBookmarkStore.swift; sourceTree = "<group>"; };
+		48A9A8013A402A7FCDD16C86 /* ComposerDraftStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerDraftStore.swift; sourceTree = "<group>"; };
 		4CD386A6340D861CCD1B3553 /* WikiAppStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WikiAppStore.swift; sourceTree = "<group>"; };
 		4CDC26BA98F20AB2B8077D72 /* String+PocketWiki.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "String+PocketWiki.swift"; sourceTree = "<group>"; };
 		4E46703CD08CAF4B1C76716A /* HarnessV1.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HarnessV1.swift; sourceTree = "<group>"; };
@@ -158,19 +169,23 @@
 		5FD90F64DF887852405F1BFA /* ExternalMiddlewareTokenStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalMiddlewareTokenStore.swift; sourceTree = "<group>"; };
 		609318E0AF35266BC58FEE2A /* PocketWikiRouteBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PocketWikiRouteBuilder.swift; sourceTree = "<group>"; };
 		64845EE0835F1876BA91E5D9 /* MiddlewareAuthAddonManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiddlewareAuthAddonManager.swift; sourceTree = "<group>"; };
+		66BF67ED02E0DEE6B491FE5B /* ProviderProjection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderProjection.swift; sourceTree = "<group>"; };
 		6ACD55258D255C5EB8073B50 /* PocketAddonDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PocketAddonDiagnostics.swift; sourceTree = "<group>"; };
 		6C031F7337AE925EC8F7A938 /* PocketWikiServerPayloads.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PocketWikiServerPayloads.swift; sourceTree = "<group>"; };
 		6C0CD92A6FB322D63716EC67 /* ServerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerView.swift; sourceTree = "<group>"; };
 		6DB876EFB29328F112CADC4A /* WikiFolderPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WikiFolderPicker.swift; sourceTree = "<group>"; };
 		6E44E239FBD56696373090A2 /* RuntimePanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuntimePanel.swift; sourceTree = "<group>"; };
+		6E9D70B7FDB70DC3D4BD091D /* ComposerNativeSelection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerNativeSelection.swift; sourceTree = "<group>"; };
 		6FDCAB75FF98D4C421A2AF90 /* PocketFormatters.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PocketFormatters.swift; sourceTree = "<group>"; };
 		7109CC66A0C2D0C4B8E39713 /* WikiIndexer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WikiIndexer.swift; sourceTree = "<group>"; };
 		721C8B24E991636F86EC835C /* EnvironmentFileReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EnvironmentFileReader.swift; sourceTree = "<group>"; };
+		72E3E3E7B3650F4254848B64 /* ComposerSelectionFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerSelectionFlow.swift; sourceTree = "<group>"; };
 		753D4337E328622BA75A749A /* ExcalidrawParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExcalidrawParser.swift; sourceTree = "<group>"; };
 		7A24F8422E6BB6B8F4023A65 /* PocketWikiIconKind.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PocketWikiIconKind.swift; sourceTree = "<group>"; };
 		7CE6A00E052B0C59C1930EF8 /* SearchPaletteView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchPaletteView.swift; sourceTree = "<group>"; };
 		7D8A23ABE68C45829B2DE400 /* ExcalidrawSummary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExcalidrawSummary.swift; sourceTree = "<group>"; };
 		7DC10D42EE216081F17DF4F7 /* CanonicalUpdateService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanonicalUpdateService.swift; sourceTree = "<group>"; };
+		7DD3D1DA2125775EA02E598C /* ComposerPrivateUploadPort.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerPrivateUploadPort.swift; sourceTree = "<group>"; };
 		7E32A571096451B103B1B1F5 /* TimelineView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimelineView.swift; sourceTree = "<group>"; };
 		80355EEE7E75F65B4A13F42D /* LocalAIResponseLinkifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalAIResponseLinkifier.swift; sourceTree = "<group>"; };
 		859DDEF2A3C24240F318DD23 /* WikiTab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WikiTab.swift; sourceTree = "<group>"; };
@@ -196,6 +211,7 @@
 		AEF6F978C487EB1F368A7EA3 /* HealthView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthView.swift; sourceTree = "<group>"; };
 		B051EDEC6BA8129E369C8109 /* PocketKernelAddonManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PocketKernelAddonManager.swift; sourceTree = "<group>"; };
 		B5092447AAF9818537CEF82D /* WikiMarkdownFormatter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WikiMarkdownFormatter.swift; sourceTree = "<group>"; };
+		B947FDD1E59CDCFDCDE5022B /* PocketMemoryHarnessService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PocketMemoryHarnessService.swift; sourceTree = "<group>"; };
 		BBC2C78C992F640358E6A062 /* WikiFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WikiFile.swift; sourceTree = "<group>"; };
 		BC9578F9896E384AA33D05A0 /* WikiLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WikiLink.swift; sourceTree = "<group>"; };
 		BCAE1BC91EF13D630C612F11 /* DashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardView.swift; sourceTree = "<group>"; };
@@ -205,8 +221,10 @@
 		C4DCA94740749D9F73773E32 /* RuntimeProjection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuntimeProjection.swift; sourceTree = "<group>"; };
 		C6D181A3648A8287DDFF10EE /* LocalAIContextBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalAIContextBuilder.swift; sourceTree = "<group>"; };
 		CA5661CE30F03619A965DA71 /* JSONValue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JSONValue.swift; sourceTree = "<group>"; };
+		CE167F4162A2D94FF9DDAFFF /* ProviderStreamFirst.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderStreamFirst.swift; sourceTree = "<group>"; };
 		CF9F2E23BADCC5ED939AC87B /* PocketWikiMDNSResponder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PocketWikiMDNSResponder.swift; sourceTree = "<group>"; };
 		D153BD0AE03BC123097A829D /* WikiAnalytics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WikiAnalytics.swift; sourceTree = "<group>"; };
+		D5E778CB5335A9ABE1332983 /* ComposerWikiSourceSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerWikiSourceSnapshot.swift; sourceTree = "<group>"; };
 		D72D851E3147873F6C4B7D0A /* WikiTabStrip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WikiTabStrip.swift; sourceTree = "<group>"; };
 		DEC26EC16210E43E27B7EEBC /* PocketWikiMacNHTestHostUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PocketWikiMacNHTestHostUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		E50D16EDA0633FE812FB1DBD /* WikiFolderLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WikiFolderLoader.swift; sourceTree = "<group>"; };
@@ -252,6 +270,15 @@
 			path = MacOSHost;
 			sourceTree = "<group>";
 		};
+		02BD1F73293BA18401AD3B5F /* Providers */ = {
+			isa = PBXGroup;
+			children = (
+				66BF67ED02E0DEE6B491FE5B /* ProviderProjection.swift */,
+				CE167F4162A2D94FF9DDAFFF /* ProviderStreamFirst.swift */,
+			);
+			path = Providers;
+			sourceTree = "<group>";
+		};
 		23A7CE1E11F5387C9108592B /* Views */ = {
 			isa = PBXGroup;
 			children = (
@@ -290,6 +317,14 @@
 				00F84D5487B0777AAA658E75 /* MacOSHost */,
 			);
 			path = NewHarnessE2E;
+			sourceTree = "<group>";
+		};
+		3CFA24CD1DF248B412D7BE64 /* Memory */ = {
+			isa = PBXGroup;
+			children = (
+				B947FDD1E59CDCFDCDE5022B /* PocketMemoryHarnessService.swift */,
+			);
+			path = Memory;
 			sourceTree = "<group>";
 		};
 		3FF866BAE5B68A091476E0FE /* Stores */ = {
@@ -358,6 +393,19 @@
 			path = Models;
 			sourceTree = "<group>";
 		};
+		7F00724EFDA156BE37A9E4AE /* Composer */ = {
+			isa = PBXGroup;
+			children = (
+				48A9A8013A402A7FCDD16C86 /* ComposerDraftStore.swift */,
+				6E9D70B7FDB70DC3D4BD091D /* ComposerNativeSelection.swift */,
+				426C16D0E891C3E994C01541 /* ComposerObjectCapture.swift */,
+				7DD3D1DA2125775EA02E598C /* ComposerPrivateUploadPort.swift */,
+				72E3E3E7B3650F4254848B64 /* ComposerSelectionFlow.swift */,
+				D5E778CB5335A9ABE1332983 /* ComposerWikiSourceSnapshot.swift */,
+			);
+			path = Composer;
+			sourceTree = "<group>";
+		};
 		7FD27244A17D23D1C5901FB4 /* Sources */ = {
 			isa = PBXGroup;
 			children = (
@@ -388,6 +436,9 @@
 		A88B265498F8375AF0CFBF2D /* Harness */ = {
 			isa = PBXGroup;
 			children = (
+				7F00724EFDA156BE37A9E4AE /* Composer */,
+				3CFA24CD1DF248B412D7BE64 /* Memory */,
+				02BD1F73293BA18401AD3B5F /* Providers */,
 				00A19799B44ACE8477365320 /* Runtime */,
 			);
 			path = Harness;
@@ -592,6 +643,12 @@
 				EB0699EE84E4661B93E34801 /* CanonicalUpdateButton.swift in Sources */,
 				749513ED31999A6DA652AFEE /* CanonicalUpdateService.swift in Sources */,
 				5739E1037403CDE79FCBAABA /* CanonicalUpdater.swift in Sources */,
+				14AD8433B102E1FAF0999D3E /* ComposerDraftStore.swift in Sources */,
+				6611E91E24F6135C524618FA /* ComposerNativeSelection.swift in Sources */,
+				5F489D4CDE9AEF0AB679FB0D /* ComposerObjectCapture.swift in Sources */,
+				3B526FAC3D9C74063C45E055 /* ComposerPrivateUploadPort.swift in Sources */,
+				F25BA5BEE47ED2C599A25B38 /* ComposerSelectionFlow.swift in Sources */,
+				362527D60413D09D5FFA6AC3 /* ComposerWikiSourceSnapshot.swift in Sources */,
 				3EF85CC8E05924117D59CD9D /* ContentView.swift in Sources */,
 				3F2F2C05BE002AE2A19E5818 /* DashboardView.swift in Sources */,
 				20048CE9BB4ED833BB1CC6A6 /* DetailContainerView.swift in Sources */,
@@ -630,6 +687,7 @@
 				9316E37F072B37000A306421 /* PocketKernelClient.swift in Sources */,
 				8383DEFE4DB56652B506B45C /* PocketKernelProviderBridge.swift in Sources */,
 				A3D4EC364A7FFE990FB08235 /* PocketMemoryClient.swift in Sources */,
+				2F26BA922B1A5902761F762F /* PocketMemoryHarnessService.swift in Sources */,
 				927C0D4B924C5F07820C4B3E /* PocketMemoryStore.swift in Sources */,
 				A46C9517206A09850274C1D2 /* PocketWikiDateParser.swift in Sources */,
 				4E84EDBE3E731BF2BF13D565 /* PocketWikiHTTPServer.swift in Sources */,
@@ -647,6 +705,8 @@
 				3F13CA529C9A67C6E30A6682 /* PocketWikiSolutionIngestion.swift in Sources */,
 				3F6FFAB6F19E72E2EE888F45 /* PocketWikiTheme.swift in Sources */,
 				ED1A45EF5AA9CA65B42C4C8D /* PortableConversationStore.swift in Sources */,
+				096FD4FA969466DD68586CEE /* ProviderProjection.swift in Sources */,
+				6541BBF68A64A8D7FB34F4A1 /* ProviderStreamFirst.swift in Sources */,
 				E548DE261078204DE424F507 /* ReaderView.swift in Sources */,
 				45204723B8C07D906D6B7125 /* RemoteWikiClient.swift in Sources */,
 				55467AE98765DAA9E192E0F3 /* RuntimePanel.swift in Sources */,

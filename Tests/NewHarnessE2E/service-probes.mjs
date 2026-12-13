@@ -65,7 +65,7 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
     await tests({ 'internal/harnessmemory': requiredRecallTests },
       { PK_WIKI_DIR: wiki, PK_CAPTURE_SWIFT: swift }, ['-tags', 'nhmemory']);
     return { observations: { checks, additional, authorized_writes: writeCases, kernel_project_read: recallCases, bound_descriptor: descriptorCases, journal_stage: captureCases,
-      capture_files: captureFileCases, committed_replay: captureReplayCases, reconciliation_denials: reconcileCases },
+      capture_files: captureFileCases, committed_replay: captureReplayCases, reconciliation_writer_reserved: true, reconciliation_denials: reconcileCases },
       missing: missing.map(item => item === 'kernel_authorization_and_association' ? 'production_binding_and_capture_authority' : item) };
   }
   step = 'build offline do MiddlewareAuth';
@@ -122,7 +122,7 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
   const wiki = await prepareDiagnosticsSources(root, identity.pocketwiki_sha, path.join(home, 'wiki'), deadline);
   const observations = await observeDiagnostics({ home, binary, identity, runHost: env =>
     tests({ 'internal/harnessauth': ['TestHealthHostWithPrivateMiddleware', 'TestHealthHostWithPrivateMiddleware/R1Client',
-      'TestHealthHostWithPrivateMiddleware/VersionNegotiation', 'TestDiagnosticsR1Server'],
+      'TestHealthHostWithPrivateMiddleware/VersionNegotiation', 'TestDiagnosticsR1Server', 'TestDiagnosticsExportRecoversLostACK'],
       'internal/harnessdiagnostics':['TestR1GuardedFlush', 'TestR1GuardedFlush/revoked_before_publication',
         'TestR1GuardedFlush/deadline', 'TestR1GuardedFlush/cancellation'] },
       { ...env, PK_WIKI_DIR: wiki, PK_NODE_BINARY: process.execPath }, ['-tags', 'nhmiddlewareproduction']) });
@@ -131,7 +131,7 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
     identity.pocketkernel_sha], { cwd:wiki, env:isolatedEnvironment(home), maxBuffer:1024 }, deadline);
   if (redaction.status !== 0 || redaction.error || redaction.stderr !== '' ||
       redaction.stdout !== observations.export_hash + '\n') throw new Error();
-  return { observations: { ...observations, unsupported_logs_excluded:true, binary_sha256: localDigest, guarded_export: true, byte_limit: true,
+  return { observations: { ...observations, unsupported_logs_excluded:true, binary_sha256: localDigest, guarded_export: true, recovered_export_after_restart: true, byte_limit: true,
       negotiation: { incompatible_status:426, legacy_before:200, legacy_after:200, ledger_unchanged:true },
       r1_stream: { authenticated_sse:true, watcher_before_mutation:true, replay_deduplicated:true, revoked_stream_closed:true },
       r1_client: { pages: 2, boundary: 2, scanned: 4, applied: 1, foreign_cursor_denied: true, revoked: true } },

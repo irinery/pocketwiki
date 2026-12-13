@@ -58,6 +58,7 @@ export const requiredRecallTests = Object.freeze([
   'TestValidatedCaptureOutputsCountsCanonicalBytes',
   'TestCaptureFilesAnchored', ...captureFileCases.map(part => 'TestCaptureFilesAnchored/' + part),
   'TestCaptureProcessReplay', ...captureReplayCases.map(part => 'TestCaptureProcessReplay/' + part),
+  'TestCaptureReconcileWriterReservation',
   'TestCaptureReconcileRefuses', ...reconcileCases.map(part => 'TestCaptureReconcileRefuses/' + part),
   ...settlementCases.map(part => 'TestCaptureSettlementRejectsRevokedOrDivergent/' + part),
   'TestCaptureSettlementReplaysAfterLostAck', 'TestCaptureSettlementRejectsRevokedOrDivergent',

@@ -2,6 +2,11 @@ name: New Harness E1
 
 on:
   workflow_dispatch:
+    inputs:
+      inherited_e2:
+        description: Check inherited macOS and contract scenarios against the E2 pins
+        type: boolean
+        default: false
   push:
     branches:
       - codex/nh-e1-integration
@@ -11,6 +16,7 @@ permissions:
 
 jobs:
   linux-regression:
+    if: ${{ !inputs.inherited_e2 }}
     name: Linux regression (Node and Go)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -88,6 +94,7 @@ jobs:
         run: sh script/build_nh00_matrix.sh
 
   e0:
+    if: ${{ !inputs.inherited_e2 }}
     name: Cumulative E1 (service, web, macOS)
     runs-on: macos-15
     timeout-minutes: 120
@@ -165,3 +172,75 @@ jobs:
             !${{ runner.temp }}/nh-test-e1/**/*.xcresult/**
           if-no-files-found: warn
           retention-days: 14
+
+  inherited-e2:
+    if: github.event_name == 'workflow_dispatch' && inputs.inherited_e2
+    name: E2 / ${{ matrix.scenario }}
+    runs-on: macos-15
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [macos, CONTRACT-00]
+    env:
+      POCKETKERNEL_NH00_ROOT: ${{ github.workspace }}/.build/dependencies/pocketkernel
+      MIDDLEWAREAUTH_NHTEST_ROOT: ${{ github.workspace }}/.build/dependencies/middlewareAuth
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: pins
+        name: Read immutable E2 revisions
+        run: |
+          pins=docs/rfcs/new-harness/e2-dependency-pins.json
+          for repo in pocketkernel middlewareauth; do
+            sha=$(jq -er --arg key "$repo" '.[$key] | select(test("^[0-9a-f]{40}$"))' "$pins")
+            echo "$repo=$sha" >> "$GITHUB_OUTPUT"
+          done
+      - uses: actions/checkout@v4
+        with:
+          repository: irinery/pocketkernel
+          ref: ${{ steps.pins.outputs.pocketkernel }}
+          path: .build/dependencies/pocketkernel
+          ssh-key: ${{ secrets.POCKETKERNEL_DEPLOY_KEY }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: irinery/middlewareAuth
+          ref: ${{ steps.pins.outputs.middlewareauth }}
+          path: .build/dependencies/middlewareAuth
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.14.0
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 1.26.0
+          cache: false
+      - name: Prepare test tools
+        run: |
+          sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
+          sh scripts/install-xcodegen-ci.sh
+      - name: Run isolated E2 scenario
+        env:
+          SCENARIO: ${{ matrix.scenario }}
+        run: |
+          case "$SCENARIO" in
+            macos) set -- --surface macos ;;
+            CONTRACT-00) set -- --surface service --only-service CONTRACT-00 ;;
+            *) exit 2 ;;
+          esac
+          node Tests/NewHarnessE2E/runner.mjs --stage E2 "$@" --retain-workdir --report-dir "$RUNNER_TEMP/nh-inherited-e2"
+      # Keep private checkout contents, raw logs and UI attachments off the public artifact store.
+      - name: Summarize test results
+        if: always()
+        run: |
+          for report in "$RUNNER_TEMP"/nh-inherited-e2/e2-*.json; do
+            test -f "$report" || continue
+            jq '{stage, pocketwiki_sha, pocketkernel_sha, middlewareauth_sha, fixture_sha256, cases: [.cases[] | {id,surface,status}]}' "$report"
+          done
+          for reason in 'Timed out while enabling automation mode' 'TEST BUILD FAILED' 'TEST EXECUTE FAILED' 'cannot find type' 'no such module' 'failed to resolve dependencies' 'disk quota exceeded' 'No space left on device'; do
+            if grep -riqF --include='*.log' -- "$reason" "$RUNNER_TEMP/nh-inherited-e2" 2>/dev/null; then
+              printf 'Failure category: %s\n' "$reason"
+            fi
+          done
