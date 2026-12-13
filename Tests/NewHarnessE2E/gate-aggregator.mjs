@@ -1,3 +1,4 @@
+import { validatePermissionsArtifact } from './permissions-proof.mjs';
 import { validateComposerArtifact } from './composer-proof.mjs';
 import { validateReplayProof, replayProofSHA256, canonicalJSON } from './replay-proof.mjs';
 import { assertTrackedFlags } from './git-snapshot.mjs';
@@ -26,18 +27,23 @@ export function assertUIHostIdentity(host, expected) {
 export async function aggregateReportFiles(stage, reportPaths, target) {
   if (!target) throw new Error('target build identity is required');
   const matrix = JSON.parse(await readFile(matrixPath, 'utf8'));
+  const verified = new WeakSet();
   const reports = await Promise.all(reportPaths.map(async (file) => {
     const reportPath = path.resolve(file);
     const report = JSON.parse(await readFile(reportPath, 'utf8'));
-    await verifyArtifacts(reportPath, report);
+    await verifyArtifacts(reportPath, report, verified);
     return report;
   }));
-  const result = aggregateReports(stage, reports, matrix);
+  const result = aggregateVerified(stage, reports, matrix, verified);
   assertSameIdentity(target, result);
   return result;
 }
 
 export function aggregateReports(stage, reports, matrix) {
+  return aggregateVerified(stage, reports, matrix, new WeakSet());
+}
+
+function aggregateVerified(stage, reports, matrix, verified) {
   const targetStage = parseStage(stage);
   if (!Array.isArray(reports) || reports.length === 0) throw new Error('at least one shard report is required');
 
@@ -99,11 +105,9 @@ export function aggregateReports(stage, reports, matrix) {
 
   const missing = [...expected.keys()].filter((key) => !actual.has(key));
   if (missing.length) throw new Error('missing required scenario/surface pairs: ' + missing.join(', '));
-  // No E2 service currently has a verifier that binds every RFC scenario to
-  // the real service. A passed status and an existing log are not such proof.
-  // Keep this closed until an independently reviewed verifier is implemented.
+  // Only file verification can authorize a service row. Plain reports cannot.
   const unverifiedServices = [...expected.entries()]
-    .filter(([, scenario]) => scenario.stage >= 2 && scenario.kind === 'service-integration')
+    .filter(([key, scenario]) => scenario.stage >= 2 && scenario.kind === 'service-integration' && !verified.has(actual.get(key)))
     .map(([key]) => key);
   if (unverifiedServices.length) throw new Error('service evidence verifier unavailable: ' + unverifiedServices.join(', '));
 
@@ -213,7 +217,7 @@ function isSafeRelativePath(value) {
   return segments.every((segment) => segment !== '' && segment !== '.' && segment !== '..');
 }
 
-async function verifyArtifacts(reportPath, report) {
+async function verifyArtifacts(reportPath, report, verified) {
   if (!report || !Array.isArray(report.cases)) throw new Error('report cases must be an array');
   const reportDirectory = await realpath(path.dirname(reportPath));
   for (const result of report.cases) {
@@ -241,13 +245,18 @@ async function verifyArtifacts(reportPath, report) {
       if (replayProofSHA256(bytes) !== result.replay_proof_sha256 || canonicalJSON(JSON.parse(bytes)) !== canonicalJSON(result.replay_proof)) throw new Error('replay proof artifact mismatch');
     }
     if (!Array.isArray(result.artifact_paths)) throw new Error('artifact_paths must be an array');
-    if (result.id === 'SERVICE-0005' && result.composer_proof_path !== undefined) {
-      const relative = result.composer_proof_path;
-      if (!isSafeRelativePath(relative) || !result.artifact_paths.includes(relative)) throw new Error('invalid Composer artifact binding');
+    if (result.id === 'SERVICE-0005' || result.id === 'SERVICE-0006') {
+      const composer = result.id === 'SERVICE-0005';
+      const relative = composer ? result.composer_proof_path : result.permissions_proof_path;
+      if (!isSafeRelativePath(relative) || !result.artifact_paths.includes(relative)) {
+        throw new Error('service evidence verifier unavailable: missing artifact binding for ' + result.id);
+      }
       const file = path.resolve(reportDirectory, ...relative.split('/'));
       const metadata = await lstat(file);
-      if (!metadata.isFile() || metadata.size > 32_768 || await realpath(file) !== file) throw new Error('invalid Composer artifact file');
-      validateComposerArtifact(await readFile(file), result, report);
+      if (!metadata.isFile() || metadata.size > 32_768 || await realpath(file) !== file) throw new Error('invalid service artifact file');
+      const validate = composer ? validateComposerArtifact : validatePermissionsArtifact;
+      validate(await readFile(file), result, report);
+      verified.add(result);
     }
     for (const relativePath of result.artifact_paths) {
       if (!isSafeRelativePath(relativePath)) throw new Error('unsafe artifact path: ' + String(relativePath));

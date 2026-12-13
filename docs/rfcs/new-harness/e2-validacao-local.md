@@ -234,7 +234,29 @@ O SHA-256 do binário foi `90f8ff93b91b7b186cfd47c37045826109da88f8350bbeb3704fe
 
 As execuções são locais. Permanecem pendentes o macOS descartável com UIDs diferentes, o CI exigido, o instalador de produção e a prova integrada cumulativa de #86. O script recusa testes pulados. Não habilita Ready nem altera os limites ou o workflow do CI.
 
-## Provas parciais dos cinco serviços restantes
+## Prova focada de permissões
+
+Use os mesmos pins, caches e diretórios privados do Composer. Com um diretório pai novo em `$TMPDIR`, rode
+
+```sh
+./script/test_new_harness_e2e.sh --stage E2 --surface service --only-service SERVICE-0006 \
+  --report-dir "$TMPDIR/permissions" --retain-workdir
+```
+
+O runner compila e executa os testes do Kernel com `-race -tags nhpermissions` e inicia o cliente Node do Wiki em um checkout do SHA testado. O host de teste aceita leituras em loopback. A decisão passa pela API privada de host. O relatório contém oito observações sanitizadas e o vínculo com os seis casos da RFC.
+
+| Caso | Evidência exigida |
+| --- | --- |
+| 01-01 | O cliente do host usa a revisão e o hash do comando exibido. O receipt, o intent e a saída literal confirmam uma execução, inclusive após replay. |
+| 01-02 | O subprocesso termina com a ação aberta. O novo host recusa as credenciais antigas e registra uma única transição para `not_resumable`, sem efeito. |
+| 01-03 | Duas credenciais de aprovação disputam a mesma revisão. Há uma decisão e um conflito. |
+| 01-04 | O host recusa o aprovador sem escopo de execução e rejeita a ação substituída antes de gravar a decisão. |
+| 01-05 | O cliente R1 parte sem cache, lê 99 perguntas respondidas e duas pendências em páginas de 100 e 1. A decisão entre páginas entra uma vez via SSE inline. O cliente confere os 101 hashes e compara todos os registros com uma releitura. |
+| 01-06 | A projeção conserva argv, cwd, pergunta e opções completos. O host detecta a substituição da ação e entrega a resposta literal ao nó vivo sob guarda de autorização. |
+
+O teste não ativa rotas de produção nem cobre UI. A entrega ao nó é uma leitura repetível pelo mesmo receipt. O cliente de teste aceita eventos inline de permissões. O agregador exige os demais pares da etapa.
+
+## Provas parciais dos quatro serviços restantes
 
 O comando abaixo roda cada integração em série com prazo de 180 segundos por serviço. Use checkouts limpos nos pins de `e2-dependency-pins.json`, caches Go locais já populados, Go 1.26.0, Node, cc e Swift 6. O binário do provider tem pin de Darwin arm64. O teste do owner Unix precisa de usuário sem privilégios e caminho curto para o socket. Use uma raiz temporária privada nova. O comando preserva as fixtures sintéticas e os snapshots locais. Compartilhe somente os resumos `*.partial.json`.
 
@@ -250,12 +272,15 @@ Para repetir uma integração, acrescente `--only-service SERVICE-0007` ao coman
 | Serviço | O que a prova observa | Pendência principal |
 | --- | --- | --- |
 | 0003 | MiddlewareAuth em processo separado, LM Studio de loopback, troca de conta, recusas antes de spawn, snapshot e SSE em JS e Swift | CLI de agente autorizado e host instalado |
-| 0006 | Decisão privada, pergunta completa e resposta vinculada ao nó, escrita única em pipe, perda do callback e replay global | Cliente R1, entrega ao consumidor vivo e evidência por caso da matriz |
 | 0007 | Owner Unix, ledger reaberto, três diretórios vinculados a descritores e duas leases lógicas, paginação, replay e binding autorizado | Proteção durante I/O, reconciliação de worktrees Git e cliente R1 |
 | 0013 | Captura com perda de confirmação, journal interrompido, CAS, replay e leitura por descritor sob grants de thread e projeto | Autoridade de captura, proteção da árvore em produção, recuperação e aprovação de exportação |
 | 0016 | Host privado, falha isolada da ponte, prévia e bytes aprovados, truncamento, revogação e replay | Exportação de logs negociada e cliente público |
 
+O adaptador de diagnóstico R1 aceita snapshots e upserts inline já decodificados. O teste de unidade exige o avanço de sequência fornecido por uma varredura autorizada. A ligação ao transporte permanece pendente.
+
 ### Provas do agente Linux e da raiz física
+
+O runner Darwin exige a recusa explícita da execução sem suporte em `sealedexec`. A prova Linux das duas contas continua separada. Em 0007, o ledger aceita 120 bytes em `base_branch` e recusa entradas maiores inclusive em reset antes de consultar o guard ou gravar. O schema de settings admite 4.096 bytes. O limite operacional de branch segue em 120.
 
 Para conferir o CLI sintético no mesmo SHA do Kernel, use `node Tests/NewHarnessE2E/agent-ci-proof.mjs ID_DA_EXECUCAO` com o `gh` autenticado no GitHub. A verificação exige uma execução manual concluída com sucesso de `runtime-e1.yml`, o job Linux da mesma tentativa, a etapa de isolamento e os dois testes. O resumo inclui o digest do ELF compilado pelo job. A conta A deve concluir a chamada em voo após a seleção de B e o prompt seguinte deve usar B. Conta estrangeira, provider inválido, binding adulterado e versão fora da lista impedem o lançamento. A divergência no retorno de `--version` bloqueia o app-server. Essa evidência suplementar do driver com atestação sintética permanece separada da prova local com JS e Swift. A lista de versões de produção continua vazia.
 
@@ -277,7 +302,7 @@ A observação `bound_descriptor` de 0013 exige a execução adicional de `TestD
 
 ### Perguntas e configurações com provider no host privado
 
-Em 0006, o snapshot global preserva a pergunta literal, as opções, a identidade, a revisão e o hash. O host exige o produtor original e uma credencial de decisão com escopo `approve` na mesma thread. O teste registra texto e opção no nó correto, recupera o receipt após fechar o handle e confirma que a resposta não gera aprovação nem efeito. Isso ainda não comprova entrega ao consumidor vivo nem renderização na UI.
+Em 0006, o snapshot global preserva a pergunta literal, as opções, a identidade, a revisão e o hash. O host exige o produtor original e uma credencial de decisão com escopo `approve` na mesma thread. O teste registra texto e opção no nó correto, recupera o receipt após fechar o handle e confirma que a resposta não gera aprovação nem efeito. A leitura pelo consumidor vivo exige o vínculo original do produtor e uma credencial de leitura até a entrega. A UI fica para E4.
 
 Em 0007, uma segunda base isolada recebe uma seleção por adaptador offline e escritor real do provider. O owner Unix usa esse binding nas configurações do ambiente e do projeto. O reset herda o ambiente. Um override completo sem binding elimina o valor anterior. O teste distingue revisão 6 do ledger, revisão 3 de configurações e sequência 7 de eventos. Revogar entre a resolução de uma duplicata e a publicação bloqueia a resposta. Uma nova concessão não reativa a seleção antiga em receipts, páginas congeladas, leases ou replay. A prova exige também os testes de disputa de CAS, escopo, schema antigo e plano de consulta SQLite. A divergência de limite de `base_branch` continua aberta.
 

@@ -1,3 +1,4 @@
+import { runPermissionsService } from './permissions-service.mjs';
 import { runComposerService } from './composer-service.mjs';
 import { randomBytes } from 'node:crypto';
 import { validateReplayProof, replayProofSHA256 } from './replay-proof.mjs';
@@ -51,7 +52,7 @@ try {
   const selected = selectedPairs(stageNumber, surface, matrix)
     .filter(({ scenario }) => !args.onlyService || scenario.id === args.onlyService);
   if (!selected.length) throw configError('nenhum cenário selecionado');
-  const unsupported = selected.filter(({ scenario }) => !['CONTRACT-00', 'LEGACY-00', 'SERVICE-0002', 'UI-0002', 'SERVICE-0005'].includes(scenario.id));
+  const unsupported = selected.filter(({ scenario }) => !['CONTRACT-00', 'LEGACY-00', 'SERVICE-0002', 'UI-0002', 'SERVICE-0005', 'SERVICE-0006'].includes(scenario.id));
   if (unsupported.length) throw configError('faltam dependências/handlers dos cenários: ' + unsupported.map(({ scenario }) => scenario.id).join(', '));
 
   await mkdir(reportDir, { recursive: true });
@@ -69,6 +70,7 @@ try {
       : id === 'LEGACY-00' ? await runLegacy(pair.surface, artifactDir, tempHome, deadline, targetSHA)
       : id === 'SERVICE-0002' ? await runRuntimeService(artifactDir, tempHome, targetSHA, baseSHAs)
       : id === 'SERVICE-0005' ? await runComposerService({ root, kernelRoot, artifactDir, tempHome, identity, deadline })
+      : id === 'SERVICE-0006' ? await runPermissionsService({ root, kernelRoot, artifactDir, tempHome, identity, deadline })
       : await runRuntimeUI(pair.surface, artifactDir, tempHome, targetSHA, identity);
     cases.push({ id, surface: pair.surface, status: result.ok ? 'passed' : 'failed', artifact_paths: result.artifacts, ...(result.replay || {}), ...(result.evidence || {}) });
     if (!result.ok) exitCode = Math.max(exitCode, result.exitCode || 1);
@@ -114,7 +116,7 @@ function parseArgs(values) {
     if (values[i] === '--stage') parsed.stage = values[++i];
     else if (values[i] === '--surface') parsed.surface = values[++i];
     else if (values[i] === '--only-service') {
-      if (parsed.onlyService || values[++i] !== 'SERVICE-0005') throw configError('serviço isolado indisponível');
+      if (parsed.onlyService || !['SERVICE-0005', 'SERVICE-0006'].includes(values[++i])) throw configError('serviço isolado indisponível');
       parsed.onlyService = values[i];
     }
     else if (values[i] === '--report-dir') parsed.reportDir = values[++i];

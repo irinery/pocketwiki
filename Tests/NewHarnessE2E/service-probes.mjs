@@ -11,14 +11,13 @@ import { exportGitSnapshot } from './git-snapshot.mjs';
 import { isolatedEnvironment } from './isolated-environment.mjs';
 import { runWithinDeadline } from './deadline-sync.mjs';
 import { verifyGoTests, verifyProviderClients } from './probe-go.mjs';
-import { parsePermissionsProof, parseDecisionProof, parseEffectProof, parseGlobalPermissionProof } from './permissions-proof.mjs';
 import { parseWorkspaceProof } from './workspaces-proof.mjs';
 import { prepareRecallSources, recallCases, descriptorCases, requiredRecallTests } from './kernel-recall-proof.mjs';
 import { runMemoryServiceProof } from './memory-service.mjs';
 import { observeDiagnostics } from './diagnostics-probe.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const scenarios = ['SERVICE-0003', 'SERVICE-0006', 'SERVICE-0007', 'SERVICE-0013', 'SERVICE-0016'];
+const scenarios = ['SERVICE-0003', 'SERVICE-0007', 'SERVICE-0013', 'SERVICE-0016'];
 const binaryDigest = '2984245aefc3da494f3e6951a051bf60df4158b5d7ea0c7ebe81234ad5359ada';
 let step = 'argumentos';
 
@@ -48,35 +47,14 @@ async function probe(scenario, home, identity, kernelRoot, authRoot) {
     return { observations: { checks, additional, kernel_project_read: recallCases, bound_descriptor: descriptorCases },
       missing: missing.map(item => item === 'kernel_authorization_and_association' ? 'production_binding_and_capture_authority' : item) };
   }
-  if (scenario === 'SERVICE-0006') {
-    step = 'decisões concorrentes no host';
-    const result = await tests({
-      'internal/harnesspermissions': ['TestServicePermissionsHostCandidateIntegration', 'TestPermissionsDecisionLedgerCandidate',
-        'TestPermissionsDecisionReplayRejectsCorruptResult', 'TestDecisionReceiptAfterRestart',
-        'TestQuestionPresentationCandidate', 'TestQuestionAnswerCandidate',
-        ...['unknown_option', 'changed_hash', 'approve_question', 'wrong_credential'].map(name => 'TestQuestionAnswerCandidate/' + name),
-        'TestLiteralPolicy', 'TestLiteralEffectIntegration', 'TestEffectSettlementFailure', 'TestLostPermissionProcess', 'TestGlobalPermissionSnapshotReplay',
-        'TestEffectLifecycleTamperRollbackConcurrencyRestart',
-        ...['tampered_receipt', 'accept_rollback', 'concurrent', 'expired_before_claim', 'terminal_cannot_regress_or_replace',
-          'started_cannot_restart'].map(name => 'TestEffectLifecycleTamperRollbackConcurrencyRestart/' + name)],
-      'harness/permissions': ['TestGlobalCandidatePreservesFrozenBoundary', 'TestGlobalCandidateRejectsBrokenAssociations',
-        ...['wrong_module', 'wrong_event_ID', 'wrong_payload', 'payload_from_a_different_permission',
-          'permission_without_link', 'missing_runtime_frame',
-          'missing_linked_frame', 'local_event_without_link'].map(name => 'TestGlobalCandidateRejectsBrokenAssociations/' + name)],
-      'harness/ledger': ['TestPermissionDecisionReceipt', 'TestPermissionDecisionReceipt/effects=false',
-        'TestPermissionDecisionReceipt/effects=true']
-    }, { NH_PERMISSIONS_PROOF: '1' });
-    return { observations: { local_snapshot: parsePermissionsProof(result), decision: parseDecisionProof(result),
-      effect: parseEffectProof(result), global_snapshot: parseGlobalPermissionProof(result),
-      question: { complete_snapshot: true, answer_bound_to_node: true, no_execution_grant: true, receipt_after_close: true },
-      lost_callback_after_process_exit: true, recovered_after_reopen: true, principal_isolation: true },
-      missing: ['public_r1_client', 'live_question_delivery', 'service_case_evidence'] };
-  }
   if (scenario === 'SERVICE-0007') {
     step = 'diretórios autorizados, binding de provider e reabertura do ledger';
     const result = await tests({
       'harness/datastore': ['TestWorkspaceServiceOwnerProof', 'TestWorkspaceBindingOwnerProof'],
       'harness/workspaces': ['TestPhysicalRootCandidate', 'TestSettingsBindingCandidate',
+        'TestSettingsLedgerRejectsBaseBranchSchemaDivergence',
+        ...['ascii_121', 'utf8_121', 'schema_4096', 'reset_rejects_ignored_patch']
+          .map(name => 'TestSettingsLedgerRejectsBaseBranchSchemaDivergence/' + name),
         'TestSettingsLedgerBindingAuthorityAndConcurrentCAS', 'TestProjectPrepareBindingAuthorityAcrossReaders',
         ...['revocation_blocks_active_settings_before_new_lease', 'reset_keeps_historical_boundary_while_authorized',
           'regrant_cannot_revive_frozen_binding'].map(name => 'TestProjectPrepareBindingAuthorityAcrossReaders/' + name)],
@@ -112,13 +90,14 @@ async function probe(scenario, home, identity, kernelRoot, authRoot) {
     const session = 'TestProviderSessionWithMiddlewareProcess';
     const result = await tests({
       'harness/datastore': [session, session + '/WikiOwnerFlow-js', session + '/WikiOwnerFlow-swift'],
+      'harness/providers/sealedexec': ['TestOtherPlatformsFailClosed'],
       'internal/harnessprovider/testrig': ['TestMiddlewareProcessThroughHTTPHost'],
       'harness/providers': ['TestMiddlewareProcessInferenceAndAccountSwitch', 'TestRejectedSelectionsSpawnNoCodexProcess',
         'TestInvalidAndForeignSelectionsStopBeforeCatalogOrProcess', 'TestHostPolicyUsesRealVerifierAndExplicitAccountGrant']
     }, { PK_WIKI_DIR: wiki, NH_MIDDLEWARE_BINARY: binary, NH_MIDDLEWARE_BINARY_SHA256: binaryDigest,
       NH_MIDDLEWARE_SOURCE_SHA: identity.middlewareauth_sha }, ['-tags', 'nhmiddleware']);
     return { observations: { clients: verifyProviderClients(result.stdout, identity), binary_sha256: binaryDigest,
-      account_switch: true, rejected_before_spawn: true, upstream: 'lmstudio_loopback_fixture' },
+      account_switch: true, rejected_before_spawn: true, darwin_sealed_exec_denied: true, upstream: 'lmstudio_loopback_fixture' },
       missing: ['production_cli_agent', 'installed_listener', 'production_auth_rotation', 'restart_recovery'] };
   }
   if (scenario !== 'SERVICE-0016') throw new Error();
