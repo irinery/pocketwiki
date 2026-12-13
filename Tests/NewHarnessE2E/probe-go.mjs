@@ -4,19 +4,40 @@ export function fitsProviderSocket(home) {
   return Buffer.byteLength(home + '/TestMiddlewareProcessThroughHTTPHost4294967295/999/s') < 104;
 }
 
+const clientStages = new Map([
+  ['provider Swift compile timeout', 'swift_compile_timeout'],
+  ['provider Swift compile canceled', 'swift_compile_canceled'],
+  ['provider Swift compiler exit', 'swift_compile_exit'],
+  ['provider Swift compiler start failed', 'swift_compile_start'],
+  ['provider Swift stream closed before ready', 'swift_stream_closed'],
+  ['provider client before ready timeout', 'before_ready_timeout'],
+  ['provider client before ready failed', 'before_ready_failed'],
+  ['provider client selection effects mismatch', 'selection_effects_mismatch'],
+  ['provider client after revoke timeout', 'after_revoke_timeout'],
+  ['provider client after revoke failed', 'after_revoke_failed']
+]);
+
 // The expected suite is fixed by the runner. Never echo untrusted event
 // output, unknown identifiers or the child's error text into the job log.
 export function goFailureCategory(result, expected) {
   if (result?.error?.code === 'ETIMEDOUT') return 'timeout';
   if (typeof result?.stdout !== 'string') return 'process';
+  const stages = new Map();
   for (const line of result.stdout.split('\n')) {
     let event;
     try { event = JSON.parse(line); } catch { continue; }
+    if (event?.Action === 'output' && event.Package === 'github.com/irinery/pocketkernel/harness/datastore' &&
+        /^TestProviderSessionWithMiddlewareProcess\/WikiOwnerFlow-(?:js|swift)$/.test(event.Test) &&
+        typeof event.Output === 'string') {
+      const label = /^\s*provider_owner_wiki_client_test\.go:\d+: ([a-zA-Z ]{1,70})\n?$/.exec(event.Output)?.[1];
+      if (clientStages.has(label)) stages.set(event.Test, clientStages.get(label));
+    }
     if (!['fail', 'skip', 'build-fail'].includes(event?.Action)) continue;
     for (const [pkg, tests] of Object.entries(expected)) {
       if (event.Package !== 'github.com/irinery/pocketkernel/' + pkg) continue;
       const name = tests.find(test => test === event.Test);
-      return event.Action + ' ' + pkg + (name ? '/' + name : '');
+      const stage = pkg === 'harness/datastore' && name && stages.get(name);
+      return event.Action + ' ' + pkg + (name ? '/' + name : '') + (stage ? ' ' + stage : '');
     }
   }
   return result.status === 0 && !result.error ? 'event-validation' : 'process';

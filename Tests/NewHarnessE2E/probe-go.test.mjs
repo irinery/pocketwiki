@@ -84,3 +84,19 @@ test('job diagnostics only identify expected Go tests, never arbitrary child tex
   assert.equal(category({ Action:'private action' }), 'process');
   assert.equal(goFailureCategory({ error:{code:'ETIMEDOUT'} }, expected), 'timeout');
 });
+
+test('provider failure stage requires an exact allowlisted marker in the failed child', () => {
+  const child = 'TestProviderSessionWithMiddlewareProcess/WikiOwnerFlow-swift';
+  const js = child.replace('swift', 'js');
+  const expected = { [pkg]: [child, js] };
+  const marker = '    provider_owner_wiki_client_test.go:98: provider Swift stream closed before ready';
+  const classify = (output, source = child) => goFailureCategory({
+    ...stream([event('output', source, output), event('fail', child)]), status: 1
+  }, expected);
+  const failure = 'fail ' + pkg + '/' + child;
+  assert.equal(classify(marker + '\n'), failure + ' swift_stream_closed');
+  assert.equal(classify(marker.replace('stream closed before ready', 'compile timeout')), failure + ' swift_compile_timeout');
+  assert.equal(classify(marker + ' /private/secret'), failure);
+  assert.equal(classify(marker, js), failure);
+  assert.equal(classify('provider Swift stream closed before ready'), failure);
+});
