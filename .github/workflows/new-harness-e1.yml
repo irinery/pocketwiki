@@ -297,7 +297,9 @@ jobs:
           if PK_RECALL_IMMUTABLE_PARENT="$published" node Tests/NewHarnessE2E/service-probes.mjs \
             --report-dir "$partial/0013" --only-service SERVICE-0013; then
             jq -ce 'select(.version==2 and .status=="partial" and .gate_passed==false and .observations.immutable_cross_uid==true
-                 and .observations.capture_resume.owner_client==true
+                 and .observations.capture_resume.owner_clients==["js","swift"]
+                 and .observations.capture_resume.terminal_integrity==true
+                 and .observations.capture_resume.exclusive_writer==true
                  and .observations.committed_recall.cross_uid==true
                  and .observations.committed_recall.clients==["js","swift"]
                  and .observations.committed_recall.exact_sessions==true
@@ -309,7 +311,8 @@ jobs:
                  and .observations.guarded_projection.edited_note_revision==2
                  and .observations.guarded_projection.revision==4)
                  | {scenario,immutable_cross_uid:.observations.immutable_cross_uid,
-                    owner_resume:.observations.capture_resume.owner_client,
+                    owner_resume:.observations.capture_resume.owner_clients,terminal_integrity:.observations.capture_resume.terminal_integrity,
+                    exclusive_writer:.observations.capture_resume.exclusive_writer,
                     committed_cross_uid:.observations.committed_recall.clients,activation_checked:.observations.committed_recall.activation_checked,
                     swift_replay:.observations.swift_replay.applied,edited_revision:.observations.guarded_projection.edited_note_revision}' \
               "$partial/0013/service-0013.partial.json" || failed=1
@@ -318,6 +321,8 @@ jobs:
           fi
           if PK_DIAGNOSTICS_IMMUTABLE=1 node Tests/NewHarnessE2E/service-probes.mjs --report-dir "$partial/0016" --only-service SERVICE-0016; then
             jq -ce 'select(.version==2 and .status=="partial" and .gate_passed==false and .observations.client_preview.exact_bytes==true
+                 and .observations.export_command.receipt_and_result==true
+                 and .observations.export_command.effects==1
                  and .observations.client_preview.revoked_approval_denied==true
                  and .observations.bridge_bootstrap.pin_mismatch_denied==true
                  and .observations.bridge_bootstrap.child_exit_no_tcp==true
@@ -325,6 +330,7 @@ jobs:
                  and .observations.export_expiry_boundary_checked==true)
                  | {scenario,exact_bytes:.observations.client_preview.exact_bytes,export_count:.observations.client_preview.export_count,pin_mismatch_denied:.observations.bridge_bootstrap.pin_mismatch_denied,
                     child_exit_no_tcp:.observations.bridge_bootstrap.child_exit_no_tcp,
+                    export_command:.observations.export_command,
                     immutable_executable:.observations.bridge_bootstrap.immutable_executable,
                     expiry_checked:.observations.export_expiry_boundary_checked}' \
               "$partial/0016/service-0016.partial.json" || failed=1

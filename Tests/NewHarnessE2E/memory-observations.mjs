@@ -41,7 +41,7 @@ export function validateMemoryObservations(observations, options) {
         edited_note_revision:2, clients:['js', 'swift'], revoked_read_denied:true, separate_principals:true },
       authorized_writes:writeCases, kernel_project_read:recallCases, bound_descriptor:descriptorCases,
       journal_stage:captureCases, capture_files:captureFileCases, committed_replay:captureReplayCases,
-      capture_resume:{owner_client:true, denied:resumeDenials}, reconciliation_writer_reserved:true, reconciliation_denials:reconcileCases
+      capture_resume:{owner_clients:['js','swift'], exclusive_writer:true, terminal_integrity:true, denied:resumeDenials}, reconciliation_writer_reserved:true, reconciliation_denials:reconcileCases
     };
     if (!isDeepStrictEqual(observations, expected)) throw new Error();
   } catch {

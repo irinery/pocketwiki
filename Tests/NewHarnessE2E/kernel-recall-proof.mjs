@@ -8,6 +8,8 @@ const sources = [
   'script/provision_immutable_recall_ci.sh',
   'Tests/Harness/memory/capture-materializer.mjs',
   'Tests/Harness/memory/owner-capture.mjs',
+  'Tests/Harness/memory/OwnerCaptureWorker.swift',
+  'Sources/PocketWikiMac/Services/Harness/Memory/PocketMemoryHarnessService.swift',
   'Tests/Harness/memory/CaptureJournalWorker.swift',
   'Tests/Harness/memory/CaptureJournalWorkerTests.swift',
   'Tests/Harness/memory/PrivateMemoryProjectionTests.swift',
@@ -88,7 +90,13 @@ export const requiredRecallTests = Object.freeze([
   'TestValidatedCaptureOutputsRejectsChangedTranscript', 'TestValidatedCaptureOutputsRejectsInvalidJournal',
   'TestValidatedCaptureOutputsCountsCanonicalBytes',
   'TestCaptureFilesAnchored', ...captureFileCases.map(part => 'TestCaptureFilesAnchored/' + part),
-  'TestCaptureOwnerClientResume', 'TestCaptureResumeRechecksFilesBeforeSettlement', 'TestCaptureResumeRefuses',
+  'TestCaptureDirectoryWriterLock', 'TestCaptureDirectoryWriterLockHeldThroughCommit',
+  ...['stage', 'apply', 'reconcile', 'resume', 'deliver', 'unsafe_mode', 'cross_process']
+    .map(name => 'TestCaptureDirectoryWriterLock/' + name),
+  ...['TestCaptureTerminalReplayRejectsTamper', 'TestCaptureResumeTerminalReplayRejectsTamper']
+    .flatMap(test => [test, ...['session', 'receipts', 'inventory'].map(name => test + '/' + name)]),
+  'TestCaptureOwnerClientResume', 'TestCaptureOwnerClientResume/js', 'TestCaptureOwnerClientResume/swift',
+  'TestCaptureResumeRechecksFilesBeforeSettlement', 'TestCaptureResumeRefuses',
   ...resumeDenials.map(name => 'TestCaptureResumeRefuses/' + name),
   'TestCaptureProcessReplay', ...captureReplayCases.map(part => 'TestCaptureProcessReplay/' + part),
   ...['js', 'swift'].map(client => 'TestCaptureProcessReplay/' + client + '/reconcile_lost_ack/committed_recall'),

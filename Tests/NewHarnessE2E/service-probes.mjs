@@ -73,6 +73,7 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
     step = 'compilação e validação do redutor Swift de memória';
     const swift = path.join(home, 'capture-worker');
     const validation = path.join(home, 'capture-checks');
+    const swiftOwner = path.join(home, 'owner-worker');
     const swiftProjection = path.join(home, 'projection-worker');
     const projectionChecks = path.join(home, 'projection-checks');
     const projectionSource = 'Sources/PocketWikiMac/Services/Harness/Memory/PrivateMemoryProjection.swift';
@@ -81,6 +82,9 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
         'Tests/Harness/memory/CaptureJournalWorker.swift', '-o', swift]],
       ['swiftc', ['-swift-version', '6', '-parse-as-library', 'Tests/Harness/memory/CaptureJournalWorkerTests.swift', '-o', validation]],
       [validation, [swift]],
+      ['swiftc', ['-swift-version', '6', 'Sources/PocketWikiMac/Services/PocketMemoryStore.swift',
+        'Sources/PocketWikiMac/Services/Harness/Memory/PocketMemoryHarnessService.swift',
+        'Tests/Harness/memory/ProjectionUniqueJSON.swift', 'Tests/Harness/memory/OwnerCaptureWorker.swift', '-o', swiftOwner]],
       ['swiftc', ['-swift-version', '6', '-parse-as-library', projectionSource,
         'Tests/Harness/memory/PrivateMemoryProjectionTests.swift', '-o', projectionChecks]],
       [projectionChecks, []],
@@ -117,7 +121,7 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
           'system_policy', 'provider', 'profile', 'model_override', 'bridge_project', 'pointer_and_cancellation',
           'one_attempt_no_gateway_retry'].map(part => 'TestHistoricalDeliveryAuthorization/' + part),
         'TestHistoricalMemoryWire', 'TestHistoricalMemoryWire/openai', 'TestHistoricalMemoryWire/middlewareauth'] },
-      { PK_WIKI_DIR: wiki, PK_CAPTURE_SWIFT: swift, PK_MEMORY_PROJECTION_SWIFT: swiftProjection, ...provision }, ['-tags', 'nhmemory']);
+      { PK_WIKI_DIR: wiki, PK_CAPTURE_SWIFT: swift, PK_CAPTURE_OWNER_SWIFT: swiftOwner, PK_MEMORY_PROJECTION_SWIFT: swiftProjection, ...provision }, ['-tags', 'nhmemory']);
     return { observations: { checks, additional, projection, swift_replay: swiftReplay,
       immutable_cross_uid: published !== undefined,
       committed_recall: { clients: ['js', 'swift'], confirmed_after_restart: true, exact_sessions: true,
@@ -129,8 +133,9 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
         edited_note_revision: 2, clients: ['js', 'swift'], revoked_read_denied: true, separate_principals: true },
       authorized_writes: writeCases, kernel_project_read: recallCases, bound_descriptor: descriptorCases, journal_stage: captureCases,
       capture_files: captureFileCases, committed_replay: captureReplayCases,
-      capture_resume: { owner_client:true, denied:resumeDenials }, reconciliation_writer_reserved: true, reconciliation_denials: reconcileCases },
-      missing: missing.map(item => item === 'kernel_authorization_and_association' ? 'production_binding_and_capture_authority' : item) };
+      capture_resume: { owner_clients:['js','swift'], exclusive_writer:true, terminal_integrity:true, denied:resumeDenials }, reconciliation_writer_reserved: true, reconciliation_denials: reconcileCases },
+      missing: missing.filter(item => item !== 'authorized_recovery')
+        .map(item => item === 'kernel_authorization_and_association' ? 'production_binding_and_capture_authority' : item) };
   }
   step = 'build offline do MiddlewareAuth';
   const auth = await exportGitSnapshot(authRoot, identity.middlewareauth_sha, path.join(home, 'auth'), deadline);
@@ -210,7 +215,7 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
       'internal/harnessdiagnosticstest': ['TestMiddlewarePinRejectsInvalidImmutableMode',
         'TestMiddlewarePinImmutableRejectsLocalOwnerFile'],
       'internal/harnessauth': ['TestHealthHostWithPrivateMiddleware', 'TestHealthHostWithPrivateMiddleware/R1Client',
-      'TestHealthHostWithPrivateMiddleware/VersionNegotiation', 'TestDiagnosticsR1Server', 'TestDiagnosticsPicker', 'TestDiagnosticsExportRecoversLostACK'],
+      'TestHealthHostWithPrivateMiddleware/VersionNegotiation', 'TestDiagnosticsR1Server', 'TestDiagnosticsPicker', 'TestDiagnosticsExportWire', 'TestDiagnosticsExportRecoversLostACK'],
       'internal/harnessdiagnostics':['TestSnapshotQueryPrivateHTTP',
         ...['closed_input', 'closed_input/run_denied', 'closed_input/null_run', 'closed_input/duplicate',
           'closed_http', 'chunked_limit', 'saved_preview', 'body_timeout', 'revoked_during_request']
@@ -227,6 +232,7 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
       bridge_bootstrap: { authorized_status: 200, rejected_status: 401, unsafe_environment_denied: true, pin_mismatch_denied: true, child_exit_no_tcp: true, immutable_executable: immutable },
       negotiation: { incompatible_status:426, legacy_before:200, legacy_after:200, ledger_unchanged:true },
       client_preview: { independent_approval: true, exact_bytes: true, report_count: 2, export_count: 1, revoked_approval_denied: true },
+      export_command: { accepted: 202, duplicate: 200, receipt_and_result: true, effects: 1, rejected_revision: 409, foreign_denied: true, revoked_denied: true },
       snapshot_query: { private_http: true, saved_preview: true, unauthorized_run: 403, null_run: 400, revoked_during_request: true },
       r1_stream: { authenticated_sse:true, watcher_before_mutation:true, replay_deduplicated:true, revoked_stream_closed:true },
       r1_client: { pages: 2, boundary: 2, scanned: 4, applied: 1, foreign_cursor_denied: true, revoked: true } },

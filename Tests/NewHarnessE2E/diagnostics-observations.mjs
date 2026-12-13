@@ -69,6 +69,7 @@ export function validateDiagnosticsObservations(observations, pins) {
       client_preview: {
         independent_approval: true, exact_bytes: true, report_count: 2, export_count: 1, revoked_approval_denied: true,
       },
+      export_command: { accepted: 202, duplicate: 200, receipt_and_result: true, effects: 1, rejected_revision: 409, foreign_denied: true, revoked_denied: true },
       snapshot_query: { private_http: true, saved_preview: true, unauthorized_run: 403, null_run: 400, revoked_during_request: true },
       r1_stream: { authenticated_sse: true, watcher_before_mutation: true, replay_deduplicated: true, revoked_stream_closed: true },
       r1_client: { pages: 2, boundary: 2, scanned: 4, applied: 1, foreign_cursor_denied: true, revoked: true },
