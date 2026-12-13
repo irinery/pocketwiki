@@ -14,7 +14,7 @@ const plain = v => v !== null && typeof v === 'object' && !Array.isArray(v) && O
 const keys = (v, required, optional = []) => plain(v) && required.every(k => Object.hasOwn(v, k)) && Object.keys(v).every(k => required.includes(k) || optional.includes(k));
 const clone = v => structuredClone(v);
 const canonical = v => Array.isArray(v) ? `[${v.map(canonical).join(',')}]` : plain(v) ? `{${Object.keys(v).sort().map(k => `${JSON.stringify(k)}:${canonical(v[k])}`).join(',')}}` : JSON.stringify(v);
-function validComponent(c) {
+export function isDiagnosticComponent(c) {
   return keys(c, ['component_id', 'state', 'code'], ['last_event_seq']) &&
     (['runtime', 'bridge', 'store', 'middlewareauth'].includes(c.component_id) || (typeof c.component_id === 'string' && c.component_id.startsWith('component-') && UUID.test(c.component_id.slice(10)))) &&
     typeof c.state === 'string' && Object.hasOwn(states, c.state) && states[c.state].includes(c.code) &&
@@ -28,7 +28,7 @@ function validPage(page) {
 function validEvent(event, environment) {
   return keys(event, ['environment_id', 'event_id', 'seq', 'entity_type', 'entity_key', 'value', 'committed_at_ms']) &&
     event.environment_id === environment && uuid(event.event_id) && integer(event.seq) && event.seq > 0 && integer(event.committed_at_ms) &&
-    event.entity_type === 'ComponentHealth' && validComponent(event.value) && event.entity_key === JSON.stringify(event.value.component_id);
+    event.entity_type === 'ComponentHealth' && isDiagnosticComponent(event.value) && event.entity_key === JSON.stringify(event.value.component_id);
 }
 const blank = () => ({ revision: 0, seq: 0, components: new Map(), batches: new Map(), ids: new Map(), sequences: new Map(), bytes: 0 });
 function batchInto(state, batch, environment, streamEvent) {
@@ -87,7 +87,7 @@ export class DiagnosticsProjection {
       const p = this.#pending;
       if (!p || requestedCursor !== p.cursor || !validPage(page) || page.snapshot_id !== p.id || page.revision !== p.revision || page.as_of_seq !== p.boundary || p.bytes + size(page) > MAX_BYTES) throw new Error('invalid snapshot page');
       for (const component of page.components) {
-        if (!validComponent(component) || p.components.has(component.component_id)) throw new Error('invalid snapshot component');
+        if (!isDiagnosticComponent(component) || p.components.has(component.component_id)) throw new Error('invalid snapshot component');
         p.components.set(component.component_id, clone(component));
       }
       if (page.next_cursor !== undefined && p.cursors.has(page.next_cursor)) throw new Error('cursor loop');

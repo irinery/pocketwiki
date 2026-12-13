@@ -1,6 +1,8 @@
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { DiagnosticsR1Projection } from '../../../src/harness/diagnostics/r1-projection.mjs';
 import { DiagnosticsR1Transport, parseDiagnosticsJSON } from '../../../src/harness/diagnostics/r1-transport.mjs';
+import { previewBytes } from '../../../src/harness/diagnostics/service.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const fail = () => { throw new Error('diagnostics fixture rejected'); };
@@ -22,9 +24,11 @@ export async function runDiagnosticsR1Flow(input, fetchImpl = fetch) {
   const transport = new DiagnosticsR1Transport({baseURL:base.href,bearer,environmentId:input.environment_id,fetchImpl,
     onRevoked:() => { projection.discard(scope); freshClient?.discard(scope); }});
   const foreign = new DiagnosticsR1Transport({baseURL:base.href,bearer:otherBearer,environmentId:input.environment_id,fetchImpl});
-  const post = async path => {
+  const post = async (path, body) => {
+    const headers = {authorization:`Bearer ${bearer}`,accept:'application/json'};
+    if (body !== undefined) headers['content-type'] = 'application/json';
     const response = await fetchImpl(new URL(path,base),{method:'POST',redirect:'error',cache:'no-store',signal:controller.signal,
-      headers:{authorization:`Bearer ${bearer}`,accept:'application/json'}});
+      headers, body:body === undefined ? undefined : JSON.stringify(body)});
     if (response.status !== 204) { await response.body?.cancel(); fail(); }
     await response.body?.cancel();
   };
@@ -63,7 +67,19 @@ export async function runDiagnosticsR1Flow(input, fetchImpl = fetch) {
     freshClient.append(freshSecond,fresh.data.next_cursor,scope);
     const final = freshClient.read(scope);
     if (final.revision !== 3 || final.seq !== 4 || !equal(final.components,reconstructed.components)) fail();
+    const query = includeLogs => transport.querySnapshot({includeLogs,maxBytes:1024,signal:controller.signal});
+    const normal = await query(false);
+    const omitted = await query(true);
+    const retried = await query(true);
+    const preview = previewBytes(omitted.report);
+    if (normal.truncated || !omitted.truncated || normal.report_id === omitted.report_id ||
+        !equal(omitted, retried) || !preview.equals(previewBytes(normal.report)) ||
+        !equal(omitted.report.components, final.components) || omitted.report.correlation_ids.length !== 0) fail();
+    await post('/__fixture/diagnostics/approve', {
+      report_id:omitted.report_id, sha256:createHash('sha256').update(preview).digest('hex'), size_bytes:preview.length,
+    });
     await post('/__fixture/diagnostics/revoke');
+    await denied(query(false));
     await denied(transport.snapshot({pageSize:1,signal:controller.signal}));
     for (const client of [projection, freshClient]) {
       const forbidden = [

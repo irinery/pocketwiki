@@ -1,8 +1,18 @@
-import { validateAgainst } from '../contracts/validate.mjs';
+import { validateAgainst, validateOperationInput } from '../contracts/validate.mjs';
+import { isDiagnosticComponent } from './projection.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const MAX_JSON = 4 * 1024 * 1024;
 const MAX_FRAME = 256 * 1024;
+const MAX_QUERY_ERROR = 1024;
+const QUERY_CODES = new Map([
+  [400, ['ERR_INVALID']],
+  [403, ['ERR_FORBIDDEN']],
+  [422, ['ERR_REPORT_LIMIT']],
+  [426, ['ERR_INCOMPATIBLE']],
+  [503, ['ERR_UNAVAILABLE', 'ERR_COMPONENT_UNAVAILABLE']],
+  [504, ['ERR_TIMEOUT']],
+]);
 const encoder = new TextEncoder();
 const invalid = () => { throw new Error('invalid diagnostics response'); };
 
@@ -55,7 +65,7 @@ function abortable(promise, signal) {
   });
 }
 
-async function jsonBody(response, signal) {
+async function jsonBody(response, signal, limit = MAX_JSON) {
   if (!response.body) invalid();
   const reader = response.body.getReader(); const chunks = []; let size = 0;
   const abort = () => { void reader.cancel().catch(() => {}); };
@@ -64,7 +74,7 @@ async function jsonBody(response, signal) {
     for (;;) {
       const { value, done } = await abortable(reader.read(), signal); signal.throwIfAborted();
       if (done) break;
-      size += value.byteLength; if (size > MAX_JSON) { void reader.cancel().catch(() => {}); invalid(); }
+      size += value.byteLength; if (size > limit) { void reader.cancel().catch(() => {}); invalid(); }
       chunks.push(value);
     }
     const bytes = new Uint8Array(size); let at = 0;
@@ -73,25 +83,49 @@ async function jsonBody(response, signal) {
   } finally { signal.removeEventListener('abort', abort); try { reader.releaseLock(); } catch {} }
 }
 
+function isPrivateJSON(response) {
+  return /^application\/json(?:\s*;|\s*$)/i.test(response.headers.get('content-type') ?? '') &&
+    /(?:^|,)\s*no-store\s*(?:,|$)/i.test(response.headers.get('cache-control') ?? '');
+}
+
+function isQueryReport(value, includeLogs, maxBytes) {
+  if (!value || Object.getPrototypeOf(value) !== Object.prototype || Object.keys(value).length !== 3 ||
+      !Object.hasOwn(value, 'report') || !Object.hasOwn(value, 'report_id') || !Object.hasOwn(value, 'truncated') ||
+      typeof value.report_id !== 'string' || !UUID.test(value.report_id) || typeof value.truncated !== 'boolean' ||
+      (includeLogs && !value.truncated)) return false;
+  const report = value.report;
+  if (!validateAgainst('DiagnosticReport', report).valid || report.protocol_major !== 1 || report.protocol_minor !== 0 ||
+      !report.components.every(isDiagnosticComponent) || new Set(report.components.map(component => component.component_id)).size !== report.components.length ||
+      !report.correlation_ids.every(id => UUID.test(id))) return false;
+  return encoder.encode(JSON.stringify(report)).length <= maxBytes;
+}
+
 export class DiagnosticsR1Transport {
   #base; #bearer; #environment; #fetch; #revoked; #timeout;
   constructor({baseURL, bearer, environmentId, fetchImpl = fetch, onRevoked = () => {}, timeoutMS = 30000}) {
     const base = new URL(baseURL);
     if (!(base.protocol === 'https:' || (base.protocol === 'http:' && base.hostname === '127.0.0.1')) ||
         base.username || base.password || base.pathname !== '/' || base.search || base.hash ||
-        typeof bearer !== 'string' || !/^[\x21-\x7e]{32,2048}$/.test(bearer) || !UUID.test(environmentId) ||
+        typeof bearer !== 'string' || !/^[\x21-\x7e]{32,2048}$/.test(bearer) || typeof environmentId !== 'string' || !UUID.test(environmentId) ||
         typeof fetchImpl !== 'function' || typeof onRevoked !== 'function' || !Number.isInteger(timeoutMS) || timeoutMS < 1 || timeoutMS > 30000) throw new TypeError('invalid diagnostics transport');
     this.#base = base; this.#bearer = bearer; this.#environment = environmentId;
     this.#fetch = fetchImpl; this.#revoked = onRevoked; this.#timeout = timeoutMS;
   }
-  async #get(path, signal, accept) {
-    const pending = this.#fetch(new URL(path, this.#base), { method:'GET', redirect:'error', cache:'no-store', signal,
-      headers:{authorization:`Bearer ${this.#bearer}`,accept} });
+  async #request(path, signal, accept, body) {
+    signal.throwIfAborted();
+    const headers = {authorization:`Bearer ${this.#bearer}`,accept};
+    if (body !== undefined) headers['content-type'] = 'application/json';
+    const pending = this.#fetch(new URL(path, this.#base), { method:body === undefined ? 'GET' : 'POST',
+      redirect:'error', cache:'no-store', signal, headers, body });
     Promise.resolve(pending).then(response => { if (signal.aborted) void response.body?.cancel().catch(() => {}); }, () => {});
     const response = await abortable(pending, signal);
+    if (signal.aborted) { void response.body?.cancel().catch(() => {}); signal.throwIfAborted(); }
+    return response;
+  }
+  async #get(path, signal, accept) {
+    const response = await this.#request(path, signal, accept);
     if (response.status === 401 || response.status === 403) this.#revoked();
     if (response.status !== 200) { void response.body?.cancel().catch(() => {}); throw Object.assign(new Error('diagnostics request rejected'), {status:response.status}); }
-    if (signal.aborted) { void response.body?.cancel().catch(() => {}); signal.throwIfAborted(); }
     return response;
   }
   async snapshot({cursor, pageSize = 100, signal} = {}) {
@@ -102,13 +136,49 @@ export class DiagnosticsR1Transport {
     try {
       const query = new URLSearchParams({module:'diagnostics',page_size:String(pageSize)}); if (cursor !== undefined) query.set('cursor',cursor);
       const response = await this.#get(`/v1/harness/environments/${this.#environment}/snapshot?${query}`, combined, 'application/json');
-      if (!/^application\/json(?:\s*;|\s*$)/i.test(response.headers.get('content-type') ?? '') ||
-          !/(?:^|,)\s*no-store\s*(?:,|$)/i.test(response.headers.get('cache-control') ?? '')) { void response.body?.cancel().catch(() => {}); invalid(); }
+      if (!isPrivateJSON(response)) { void response.body?.cancel().catch(() => {}); invalid(); }
       const envelope = await jsonBody(response, combined);
       if (!validateAgainst('snapshotEnvelope',envelope).valid || envelope.module !== 'diagnostics' ||
           !validateAgainst('diagnosticsFeatureSnapshot',envelope.data).valid || envelope.data.components.length > pageSize) invalid();
       return envelope;
     } finally { clearTimeout(timer); }
+  }
+  async querySnapshot({includeLogs, maxBytes, runId, signal} = {}) {
+    const input = {environment_id:this.#environment, include_logs:includeLogs, max_bytes:maxBytes};
+    if (runId !== undefined) {
+      if (typeof runId !== 'string' || !UUID.test(runId)) throw new TypeError('invalid diagnostics request');
+      input.run_id = runId;
+    }
+    if (!validateOperationInput('diagnostics.snapshot', input).valid) throw new TypeError('invalid diagnostics request');
+
+    const local = new AbortController();
+    const combined = signal ? AbortSignal.any([signal, local.signal]) : local.signal;
+    const timer = setTimeout(() => local.abort(), this.#timeout);
+    let denial;
+    try {
+      const response = await this.#request('/v1/harness/query/diagnostics.snapshot', combined, 'application/json', JSON.stringify(input));
+      const {status} = response;
+      // An environment denial invalidates the session even if its error
+      // envelope is malformed. A run denial does not establish revocation.
+      if (runId === undefined && (status === 401 || status === 403)) this.#revoked();
+      if (!isPrivateJSON(response)) { void response.body?.cancel().catch(() => {}); invalid(); }
+      if (status === 200) {
+        // This owner has no run authorization source. A run request must
+        // never accept an environment report as a fallback.
+        if (runId !== undefined) { void response.body?.cancel().catch(() => {}); invalid(); }
+        // The report's byte budget excludes the small outer response envelope.
+        const value = await jsonBody(response, combined, maxBytes + MAX_QUERY_ERROR);
+        if (!isQueryReport(value, includeLogs, maxBytes)) invalid();
+        return value;
+      }
+      const codes = QUERY_CODES.get(status);
+      if (!codes) { void response.body?.cancel().catch(() => {}); invalid(); }
+      const error = await jsonBody(response, combined, MAX_QUERY_ERROR);
+      if (!validateAgainst('harnessError', error).valid || !UUID.test(error.correlation_id) || !codes.includes(error.code)) invalid();
+      denial = {status, code:error.code};
+    } catch { return invalid(); }
+    finally { clearTimeout(timer); }
+    throw Object.assign(new Error('diagnostics request rejected'), denial);
   }
   async openStream({afterSeq, signal} = {}) {
     if (!Number.isSafeInteger(afterSeq) || afterSeq < 0) throw new TypeError('invalid diagnostics cursor');
