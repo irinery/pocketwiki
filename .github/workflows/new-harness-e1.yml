@@ -270,16 +270,20 @@ jobs:
           if PK_RECALL_IMMUTABLE_PARENT="$published" node Tests/NewHarnessE2E/service-probes.mjs \
             --report-dir "$partial/0013" --only-service SERVICE-0013; then
             jq -ce 'select(.status=="partial" and .gate_passed==false and .observations.immutable_cross_uid==true
-                 and .observations.swift_replay==.observations.projection)
-                 | {scenario,immutable_cross_uid:.observations.immutable_cross_uid,swift_replay:.observations.swift_replay.applied}' \
+                 and .observations.swift_replay==.observations.projection
+                 and .observations.guarded_projection.clients==["js","swift"]
+                 and .observations.guarded_projection.edited_note_revision==2
+                 and .observations.guarded_projection.revision==4)
+                 | {scenario,immutable_cross_uid:.observations.immutable_cross_uid,swift_replay:.observations.swift_replay.applied,edited_revision:.observations.guarded_projection.edited_note_revision}' \
               "$partial/0013/service-0013.partial.json" || failed=1
           else
             failed=1
           fi
           if node Tests/NewHarnessE2E/service-probes.mjs --report-dir "$partial/0016" --only-service SERVICE-0016; then
             jq -ce 'select(.status=="partial" and .gate_passed==false and .observations.client_preview.exact_bytes==true
-                 and .observations.client_preview.revoked_approval_denied==true)
-                 | {scenario,exact_bytes:.observations.client_preview.exact_bytes,export_count:.observations.client_preview.export_count}' \
+                 and .observations.client_preview.revoked_approval_denied==true
+                 and .observations.bridge_bootstrap.pin_mismatch_denied==true)
+                 | {scenario,exact_bytes:.observations.client_preview.exact_bytes,export_count:.observations.client_preview.export_count,pin_mismatch_denied:.observations.bridge_bootstrap.pin_mismatch_denied}' \
               "$partial/0016/service-0016.partial.json" || failed=1
           else
             failed=1

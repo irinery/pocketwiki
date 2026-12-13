@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { mkdir, mkdtemp, open, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, open, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_FIXTURE_SEED as seed, fixtureUUID } from '../Harness/runtime/fixture-identities.mjs';
@@ -56,11 +56,15 @@ async function probe() {
   }
   step = 'build offline do MiddlewareAuth';
   const binary = path.join(home, 'middleware');
-  await run(auth, ['build', '-work', '-mod=readonly', '-buildvcs=true', '-o', binary, './cmd/middleware-codex-oauth']);
+  await run(auth, ['build', '-work', '-trimpath', '-mod=readonly', '-buildvcs=true', '-o', binary, './cmd/middleware-codex-oauth']);
+  const info = await lstat(binary);
+  if (!info.isFile() || info.uid !== process.geteuid() || info.nlink !== 1 || info.size < 1 ||
+      info.size > 32 * 1024 * 1024) throw new Error();
+  await chmod(binary, 0o500);
   step = 'metadados do MiddlewareAuth';
   const fields = (await run(auth, ['version', '-m', binary])).split('\n').map(line => line.trim());
   if (!fields.includes('build\tvcs.revision=' + identity.middlewareauth_sha) || !fields.includes('build\tvcs.modified=false')) throw new Error();
-  const observations = await observeDiagnostics({ home, binary, identity, runHost: env =>
+  const observations = await observeDiagnostics({ home, binary, binarySHA256: digest(await readFile(binary)), identity, runHost: env =>
     run(kernel, ['test', '-work', '-race', '-mod=readonly', '-tags', 'nhmiddlewareproduction',
       './internal/harnessauth', '-run', '^TestHealthHostWithPrivateMiddleware$', '-count=1'], env) });
   assertSameIdentity(identity, await identify());
@@ -71,11 +75,14 @@ async function probe() {
   console.log('Diagnóstico privado parcial, SHA-256 ' + digest(bytes));
 }
 
-export async function observeDiagnostics({ home, binary, identity, runHost }) {
+export async function observeDiagnostics({ home, binary, binarySHA256, identity, runHost }) {
+  if (typeof binarySHA256 !== 'string' || !/^[a-f0-9]{64}$/.test(binarySHA256)) throw new Error();
   const file = path.join(home, 'observation.json');
   step = 'host privado com detector de corridas';
   await runHost({
-    MIDDLEWARE_PRIVATE_BINARY: binary, POCKETKERNEL_HEALTH_REF: identity.pocketkernel_sha, POCKETKERNEL_HEALTH_PROOF: file,
+    MIDDLEWARE_PRIVATE_BINARY: binary, MIDDLEWARE_PRIVATE_BINARY_SHA256: binarySHA256,
+    MIDDLEWARE_PRIVATE_SOURCE_SHA: identity.middlewareauth_sha,
+    POCKETKERNEL_HEALTH_REF: identity.pocketkernel_sha, POCKETKERNEL_HEALTH_PROOF: file,
     POCKETKERNEL_HEALTH_SEEDED: '1', POCKETKERNEL_HEALTH_PRINCIPAL: fixture('principal'),
     POCKETKERNEL_HEALTH_ENVIRONMENT: fixture('environment'), POCKETKERNEL_HEALTH_THREAD: fixture('thread')
   });

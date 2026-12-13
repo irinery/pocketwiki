@@ -107,12 +107,13 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
           'system_policy', 'provider', 'profile', 'model_override', 'bridge_project', 'pointer_and_cancellation',
           'one_attempt_no_gateway_retry'].map(part => 'TestHistoricalDeliveryAuthorization/' + part),
         'TestHistoricalMemoryWire', 'TestHistoricalMemoryWire/openai', 'TestHistoricalMemoryWire/middlewareauth'] },
-      { PK_WIKI_DIR: wiki, PK_CAPTURE_SWIFT: swift, ...provision }, ['-tags', 'nhmemory']);
+      { PK_WIKI_DIR: wiki, PK_CAPTURE_SWIFT: swift, PK_MEMORY_PROJECTION_SWIFT: swiftProjection, ...provision }, ['-tags', 'nhmemory']);
     return { observations: { checks, additional, projection, swift_replay: swiftReplay,
       immutable_cross_uid: published !== undefined,
       historical_delivery: { separate_user_data: true, question_bound: true, system_unchanged: true, redirects_denied: true,
         single_use: true, destination_bound: true, expires_after_handoff: true, middleware_requires_strict_output: true },
-      guarded_projection: { pages: 2, boundary: 2, applied: 1, final_notes: 3, revoked_read_denied: true, separate_principals: true },
+      guarded_projection: { pages: 2, boundary: 2, applied: 2, final_notes: 3, revision: 4,
+        edited_note_revision: 2, clients: ['js', 'swift'], revoked_read_denied: true, separate_principals: true },
       authorized_writes: writeCases, kernel_project_read: recallCases, bound_descriptor: descriptorCases, journal_stage: captureCases,
       capture_files: captureFileCases, committed_replay: captureReplayCases, reconciliation_writer_reserved: true, reconciliation_denials: reconcileCases },
       missing: missing.map(item => item === 'kernel_authorization_and_association' ? 'production_binding_and_capture_authority' : item) };
@@ -172,8 +173,8 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
   });
   step = 'host privado, exportação aprovada e replay de diagnóstico';
   const wiki = await prepareDiagnosticsSources(root, identity.pocketwiki_sha, path.join(home, 'wiki'), deadline);
-  const observations = await observeDiagnostics({ home, binary, identity, runHost: env =>
-    tests({ 'harness/diagnostics': ['TestManagedBridgeProductionBootstrap'],
+  const observations = await observeDiagnostics({ home, binary, binarySHA256: localDigest, identity, runHost: env =>
+    tests({ 'harness/diagnostics': ['TestManagedBridgeProductionBootstrap', 'TestManagedBridgeProductionBootstrap/pin_mismatch'],
       'internal/harnessauth': ['TestHealthHostWithPrivateMiddleware', 'TestHealthHostWithPrivateMiddleware/R1Client',
       'TestHealthHostWithPrivateMiddleware/VersionNegotiation', 'TestDiagnosticsR1Server', 'TestDiagnosticsPicker', 'TestDiagnosticsExportRecoversLostACK'],
       'internal/harnessdiagnostics':['TestSnapshotQueryPrivateHTTP',
@@ -189,7 +190,7 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
   if (redaction.status !== 0 || redaction.error || redaction.stderr !== '' ||
       redaction.stdout !== observations.export_hash + '\n') throw new Error();
   return { observations: { ...observations, unsupported_logs_excluded:true, requested_logs_marked_truncated:true, binary_sha256: localDigest, guarded_export: true, recovered_export_after_restart: true, byte_limit: true,
-      bridge_bootstrap: { authorized_status: 200, rejected_status: 401, unsafe_environment_denied: true },
+      bridge_bootstrap: { authorized_status: 200, rejected_status: 401, unsafe_environment_denied: true, pin_mismatch_denied: true },
       negotiation: { incompatible_status:426, legacy_before:200, legacy_after:200, ledger_unchanged:true },
       client_preview: { independent_approval: true, exact_bytes: true, report_count: 2, export_count: 1, revoked_approval_denied: true },
       snapshot_query: { private_http: true, saved_preview: true, unauthorized_run: 403, null_run: 400, revoked_during_request: true },

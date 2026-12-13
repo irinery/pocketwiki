@@ -70,8 +70,8 @@ export const requiredRecallTests = Object.freeze([
   'TestProjectPromptTruncatesOnlyWholeHits',
   'TestProjectNotesAuthority', 'TestProjectNotesAuthority/requires_both_scopes', 'TestProjectNotesAuthority/pinned_actor_and_aggregate',
   'TestProjectNotesRevocationABA', 'TestProjectNotesDeadlineAndCancellation', 'TestProjectNotesDeliveryBlocksGrantChange',
-  'TestAuthorizedNotesProjectionProcess', 'TestAuthorizedNotesProjectionProcess/same_project_other_principal',
-  'TestAuthorizedNotesProjectionProcess/symlink_root',
+  ...['TestAuthorizedNotesProjectionProcess', 'TestAuthorizedNotesSwiftProjectionProcess']
+    .flatMap(name => [name, name + '/same_project_other_principal', name + '/symlink_root']),
   'TestUniqueCaptureJSON', 'TestValidatedCaptureOutputsCanonicalizesReviewedRecords',
   'TestValidatedCaptureOutputsRejectsChangedTranscript', 'TestValidatedCaptureOutputsRejectsInvalidJournal',
   'TestValidatedCaptureOutputsCountsCanonicalBytes',

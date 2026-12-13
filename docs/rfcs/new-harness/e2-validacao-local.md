@@ -393,4 +393,10 @@ PK_MEMORY_PROJECTION_SWIFT="$dest/projection-worker" node --test Tests/Harness/m
 
 Em 0016 o cliente JS compara a consulta autenticada com o estado reconstruído via SSE e paginação. A repetição preserva o ID do relatório. O ID da prévia truncada difere do da prévia completa, mesmo quando o corpo coincide. O cliente entrega ao host de teste apenas o ID, SHA-256 e tamanho. O host fixa os bytes esperados de forma independente, detém uma credencial de aprovação separada e escolhe o destino. A prova verifica arquivo único, modo 0600, conteúdo exato e um único efeito concluído no ledger. Ela recusa alterações, troca de titular, prévia desatualizada e aprovação revogada. A rota de confirmação existe apenas na fixture. Não há aprovação automática no produto nem envio de logs por esse caminho.
 
+Na prova com o Kernel, `ProjectNotesSession.DeliverFrom` verifica a autorização a cada frame entregue aos redutores JS e Swift. Entre duas páginas com fronteira 2, o escritor edita uma nota com `expected_revision=1` e cria uma terceira nota. A repetição do lote precisa preservar três notas, revisão global 4 e revisão 2 da nota editada no conteúdo e no namespace. O teste também recusa a leitura após revogação e o compartilhamento entre titulares.
+
+O runner entrega a revisão e o SHA-256 esperados do MiddlewareAuth ao host de teste. Antes de iniciar o processo, o Kernel verifica modo 0500, titular, link único, tamanho de até 32 MiB, digest e metadados Go da mesma abertura sem seguir links. A prova de bootstrap exige recusa de pin de fonte ou binário divergente, substituição prévia e symlink antes de chegar ao executor. A última comparação de identidade com o caminho ainda depende do diretório controlado até o exec.
+
+O [ensaio de logs estruturados](proposta-diagnostico-logs.md) usa o evento do ledger em memória depois da reconstrução do estado. O contrato 1.0 e os bytes exportados continuam iguais.
+
 As duas execuções continuam parciais. A verificação de cada grupo no Actions conserva os dez pares anteriores e não transforma as observações acima em aprovação da etapa.
