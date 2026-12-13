@@ -60,18 +60,9 @@ async function probe() {
   step = 'metadados do MiddlewareAuth';
   const fields = (await run(auth, ['version', '-m', binary])).split('\n').map(line => line.trim());
   if (!fields.includes('build\tvcs.revision=' + identity.middlewareauth_sha) || !fields.includes('build\tvcs.modified=false')) throw new Error();
-  const file = path.join(home, 'observation.json');
-  step = 'host privado com detector de corridas';
-  await run(kernel, ['test', '-work', '-race', '-mod=readonly', '-tags', 'nhmiddlewareproduction',
-    './internal/harnessauth', '-run', '^TestHealthHostWithPrivateMiddleware$', '-count=1'], {
-    MIDDLEWARE_PRIVATE_BINARY: binary, POCKETKERNEL_HEALTH_REF: identity.pocketkernel_sha, POCKETKERNEL_HEALTH_PROOF: file,
-    POCKETKERNEL_HEALTH_SEEDED: '1', POCKETKERNEL_HEALTH_PRINCIPAL: fixture('principal'),
-    POCKETKERNEL_HEALTH_ENVIRONMENT: fixture('environment'), POCKETKERNEL_HEALTH_THREAD: fixture('thread')
-  });
-  step = 'verificação independente de identidade, bytes e replay';
-  const raw = await readProof(file);
-  if (raw.principal_id !== fixture('principal') || raw.environment_id !== fixture('environment')) throw new Error();
-  const observations = validateDiagnosticsObservations(raw, identity.pocketkernel_sha);
+  const observations = await observeDiagnostics({ home, binary, identity, runHost: env =>
+    run(kernel, ['test', '-work', '-race', '-mod=readonly', '-tags', 'nhmiddlewareproduction',
+      './internal/harnessauth', '-run', '^TestHealthHostWithPrivateMiddleware$', '-count=1'], env) });
   assertSameIdentity(identity, await identify());
   if (Date.now() > deadline) throw new Error();
   step = 'publicação do resumo local';
@@ -80,7 +71,21 @@ async function probe() {
   console.log('Diagnóstico privado parcial, SHA-256 ' + digest(bytes));
 }
 
-probe().catch(() => {
+export async function observeDiagnostics({ home, binary, identity, runHost }) {
+  const file = path.join(home, 'observation.json');
+  step = 'host privado com detector de corridas';
+  await runHost({
+    MIDDLEWARE_PRIVATE_BINARY: binary, POCKETKERNEL_HEALTH_REF: identity.pocketkernel_sha, POCKETKERNEL_HEALTH_PROOF: file,
+    POCKETKERNEL_HEALTH_SEEDED: '1', POCKETKERNEL_HEALTH_PRINCIPAL: fixture('principal'),
+    POCKETKERNEL_HEALTH_ENVIRONMENT: fixture('environment'), POCKETKERNEL_HEALTH_THREAD: fixture('thread')
+  });
+  step = 'verificação independente de identidade, bytes e replay';
+  const raw = await readProof(file);
+  if (raw.principal_id !== fixture('principal') || raw.environment_id !== fixture('environment')) throw new Error();
+  return validateDiagnosticsObservations(raw, identity.pocketkernel_sha);
+}
+
+if (path.resolve(process.argv[1] || '') === fileURLToPath(import.meta.url)) probe().catch(() => {
   console.error('Falha na etapa de ' + step);
   process.exitCode = 1;
 });

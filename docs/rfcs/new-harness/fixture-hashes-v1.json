@@ -120,7 +120,27 @@
       "src/harness/diagnostics/service.mjs",
       "src/harness/diagnostics/projection.mjs",
       "Tests/HarnessUI/composer/macos/private-upload-adversarial.test.mjs",
-      "Tests/HarnessUI/composer/macos/SelectionFlowCheck.swift"
+      "Tests/HarnessUI/composer/macos/SelectionFlowCheck.swift",
+      "Tests/Harness/memory/service-proof-fixture.mjs",
+      "Tests/Harness/memory/service-proof-worker.mjs",
+      "Tests/Harness/memory/crash-barrier.mjs",
+      "src/harness/local-host.mjs",
+      "src/harness/providers/projection.mjs",
+      "src/harness/providers/transport.mjs",
+      "src/harness/providers/stream-first.mjs",
+      "Sources/PocketWikiMac/Models/Harness/HarnessOperationRegistry.swift",
+      "Sources/PocketWikiMac/Models/Harness/HarnessV1.swift",
+      "Sources/PocketWikiMac/Services/Harness/Providers/ProviderProjection.swift",
+      "Sources/PocketWikiMac/Services/Harness/Providers/ProviderStreamFirst.swift",
+      "Tests/NewHarnessE2E/memory-service.mjs",
+      "Tests/NewHarnessE2E/memory-service.test.mjs",
+      "Tests/NewHarnessE2E/permissions-proof.mjs",
+      "Tests/NewHarnessE2E/permissions-proof.test.mjs",
+      "Tests/NewHarnessE2E/workspaces-proof.mjs",
+      "Tests/NewHarnessE2E/workspaces-proof.test.mjs",
+      "Tests/NewHarnessE2E/probe-go.mjs",
+      "Tests/NewHarnessE2E/probe-go.test.mjs",
+      "Tests/NewHarnessE2E/service-probes.mjs"
     ]
   }
 }

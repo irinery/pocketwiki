@@ -233,3 +233,24 @@ No checkout limpo do Kernel, com Go 1.26.0 e Docker local, execute o comando a s
 O SHA-256 do binário foi `90f8ff93b91b7b186cfd47c37045826109da88f8350bbeb3704fefc2a26fbec6`. Os processos de serviço e cliente executaram com UIDs 65534 e 1000 e sem grupos suplementares. TestCrossUIDProcessIsolation passou com reabertura do WAL, interrupção e replay. TestCrossUIDStagedOwner passou com submissão autorizada, recusas de identidade, credencial, operação e ambiente e os quatro casos de revogação. Tanto via IPC administrativo quanto por SQL, a revogação anterior à aplicação preservou o inventário vazio. Após commit, a resposta foi bloqueada e a única gravação persistida permaneceu no inventário.
 
 As execuções são locais. Permanecem pendentes o macOS descartável com UIDs diferentes, o CI exigido, o instalador de produção e a prova integrada cumulativa de #86. O script recusa testes pulados. Não habilita Ready nem altera os limites ou o workflow do CI.
+
+## Provas parciais dos cinco serviços restantes
+
+O comando abaixo roda cada integração em série com prazo de 180 segundos por serviço. Use checkouts limpos nos pins de `e2-dependency-pins.json`, caches Go locais já populados, Go 1.26.0, Node, cc e Swift 6. O binário do provider tem pin de Darwin arm64. O teste do owner Unix precisa de usuário sem privilégios e caminho curto para o socket. Use uma raiz temporária privada nova. O comando preserva as fixtures sintéticas e os snapshots locais. Compartilhe somente os resumos `*.partial.json`.
+
+```sh
+export POCKETKERNEL_NH00_ROOT MIDDLEWAREAUTH_NHTEST_ROOT
+export GOMODCACHE="$(go env GOMODCACHE)" GOCACHE="$(go env GOCACHE)"
+export TMPDIR="$(mktemp -d /tmp/nh.XXXXXXXX)"
+node Tests/NewHarnessE2E/service-probes.mjs --report-dir "$TMPDIR/p"
+```
+
+Para repetir uma integração, acrescente `--only-service SERVICE-0007` ao comando com um diretório de saída novo. Saída zero confirma somente as observações parciais. Saída 1 registra falha de execução e mantém os demais serviços em execução. Saída 2 indica erro na configuração inicial. O verificador exige os testes nomeados, incluindo os subtestes JS e Swift, e rejeita skips. Os resumos incluem os três SHAs e os hashes de schema, matriz e fixtures, com `gate_passed=false`. O agregador continua exigindo a matriz cumulativa completa.
+
+| Serviço | O que a prova observa | Pendência principal |
+| --- | --- | --- |
+| 0003 | MiddlewareAuth em processo separado, LM Studio de loopback, troca de conta, recusas antes de spawn, snapshot e SSE em JS e Swift | CLI de agente autorizado e host instalado |
+| 0006 | Decisões concorrentes, revisão e hash, leitura em duas páginas e recusa de handle perdido | Receipt da decisão, efeito autorizado e recuperação |
+| 0007 | Owner Unix, ledger SQLite reaberto, CAS, duas leases lógicas, quatro páginas e replay após mutação | Raiz física, binding e reconciliação de worktrees Git |
+| 0013 | Captura em processo separado com perda de confirmação e reinício, isolamento, journal interrompido, CAS e replay | Grant de leitura do Kernel, recuperação e aprovação de exportação |
+| 0016 | Host privado, falha isolada da ponte, prévia e bytes aprovados, truncamento, revogação e replay | Exportação de logs negociada e cliente público |
