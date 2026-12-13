@@ -29,6 +29,8 @@ function fixture(crossUID = false) {
       clients:['js','swift'], revoked_read_denied:true, separate_principals:true},
     authorized_writes:[...writeCases], kernel_project_read:[...recallCases], bound_descriptor:[...descriptorCases],
     journal_stage:[...captureCases], capture_files:[...captureFileCases], committed_replay:[...captureReplayCases],
+    approved_export: { private_host:true, separate_approval:true, exact_bytes:true, personal_note:false,
+      text_redacted:true, destination_bound:true, revoked_denied:true, files:1 },
     capture_resume:{owner_clients:['js','swift'], exclusive_writer:true, terminal_integrity:true,
         guarded_ack:true, owner_recall:true, denied:resumeDenials}, reconciliation_writer_reserved:true, reconciliation_denials:[...reconcileCases]
   };
@@ -71,6 +73,10 @@ test('recusa campos extras, alterações de evidência e listas incompletas ou r
     x => {x.swift_replay.duplicates = 1;}, x => {x.committed_recall.publication_denials.pop();},
     x => {x.committed_recall.activation_checked = true;}, x => {x.historical_delivery.single_use = false;},
     x => {x.guarded_projection.edited_note_revision = 1;}, x => {x.reconciliation_writer_reserved = false;},
+    x => {x.approved_export.personal_note = true;}, x => {x.approved_export.files = 2;},
+    x => {x.approved_export.text_redacted = false;}, x => {x.approved_export.revoked_denied = false;},
+    x => {x.approved_export.separate_approval = false;}, x => {x.approved_export.destination_bound = false;},
+    x => {x.approved_export.exact_bytes = false;}, x => {delete x.approved_export;},
     x => {x.capture_resume.owner_clients.pop();}, x => {x.capture_resume.terminal_integrity = false;},
     x => {x.capture_resume.guarded_ack = false;}, x => {x.capture_resume.owner_recall = false;},
     x => {x.capture_resume.exclusive_writer = false;}, x => {delete x.capture_resume.exclusive_writer;},
@@ -88,7 +94,7 @@ test('audita os bytes da prova privada sem permitir promoção ou trocar o modo 
   const report = { version:2, auth_mode:'host_local', scenario, identity, elapsed_ms:1100, seed:20261102,
     status:'partial', gate_passed:false, observations:fixture(true),
     missing:['production_binding_and_capture_authority', 'production_recall_lease',
-      'export_approval', 'product_client_replay', 'pinned_e2_and_swift_parity'] };
+      'product_client_replay', 'pinned_e2_and_swift_parity'] };
   const encode = patch => Buffer.from(JSON.stringify({ ...report, ...patch }, null, 2) + '\n');
   const bytes = encode({});
   const reject = { message:'prova parcial inválida' };

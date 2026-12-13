@@ -10,7 +10,7 @@ const maximum = 16384;
 const rejection = 'prova parcial inválida';
 const missing = new Map([
   ['SERVICE-0013', ['production_binding_and_capture_authority', 'production_recall_lease',
-    'export_approval', 'product_client_replay', 'pinned_e2_and_swift_parity']],
+    'product_client_replay', 'pinned_e2_and_swift_parity']],
   ['SERVICE-0016', ['negotiated_log_export', 'run_authorization', 'public_registration', 'production_provisioning']]
 ]);
 

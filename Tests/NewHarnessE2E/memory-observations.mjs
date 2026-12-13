@@ -41,6 +41,8 @@ export function validateMemoryObservations(observations, options) {
         edited_note_revision:2, clients:['js', 'swift'], revoked_read_denied:true, separate_principals:true },
       authorized_writes:writeCases, kernel_project_read:recallCases, bound_descriptor:descriptorCases,
       journal_stage:captureCases, capture_files:captureFileCases, committed_replay:captureReplayCases,
+      approved_export: { private_host:true, separate_approval:true, exact_bytes:true, personal_note:false,
+        text_redacted:true, destination_bound:true, revoked_denied:true, files:1 },
       capture_resume:{owner_clients:['js','swift'], exclusive_writer:true, terminal_integrity:true,
         guarded_ack:true, owner_recall:true, denied:resumeDenials}, reconciliation_writer_reserved:true, reconciliation_denials:reconcileCases
     };

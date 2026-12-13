@@ -102,6 +102,10 @@ export const requiredRecallTests = Object.freeze([
   'TestCaptureOwnerClientRecall',
   ...['js', 'swift'].flatMap(client => ['TestCaptureOwnerClientRecall/' + client,
     'TestCaptureOwnerClientRecall/' + client + '/committed_recall']),
+  'TestApprovedCaptureExportPrivateHost',
+  ...['approved', 'cancel_after_write', 'existing_destination', 'digest', 'size', 'destination', 'bytes',
+    'project', 'actor', 'source_digest', 'read_revoked', 'revoked', 'grant_rotated', 'association_aba']
+    .map(name => 'TestApprovedCaptureExportPrivateHost/' + name),
   'TestDeliverCaptureAck',
   ...['valid', 'revoked_before_ack', 'tampered_archive', 'tampered_session', 'tampered_receipts',
     'wrong_receipt', 'wrong_effect', 'wrong_result', 'wrong_keys', 'canceled_callback']
