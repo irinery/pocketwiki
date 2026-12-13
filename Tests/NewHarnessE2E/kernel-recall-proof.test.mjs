@@ -17,14 +17,29 @@ test('exports only pinned recall inputs into a fresh directory', async () => {
   await prepareRecallSources(root, sha, dest, deadline);
   assert.deepEqual((await readdir(dest)).sort(), ['Sources', 'Tests', 'script', 'src']);
   assert.deepEqual((await readdir(path.join(dest, 'Tests/Harness/memory'))).sort(), [
-    'CaptureJournalWorker.swift', 'CaptureJournalWorkerTests.swift', 'PrivateMemoryProjectionTests.swift', 'ProjectionUniqueJSON.swift',
+    'CaptureJournalWorker.swift', 'CaptureJournalWorkerTests.swift', 'OwnerCaptureWorker.swift',
+    'PrivateMemoryProjectionTests.swift', 'ProjectionUniqueJSON.swift',
     'ProjectionWorker.swift', 'capture-materializer.mjs', 'kernel-notes-worker.mjs',
     'kernel-recall-worker.mjs', 'kernel-write-worker.mjs', 'owner-capture.mjs', 'private-json.mjs', 'projection-worker.mjs'
   ]);
+  const { stages } = JSON.parse(await readFile(path.join(root, 'docs/rfcs/new-harness/fixture-hashes-v1.json')));
+  // The contract has a separate digest in the gate identity.
+  const pinned = new Set([...stages.E0, ...stages.E1, ...stages.E2, 'src/harness/contracts/harness-v1.schema.json']);
+  for (const file of await readdir(dest, { recursive:true, withFileTypes:true })) {
+    if (file.isFile()) {
+      const name = path.relative(dest, path.join(file.parentPath, file.name));
+      assert.ok(pinned.has(name), name);
+    }
+  }
   const publisher = 'script/provision_immutable_recall_ci.sh';
   assert.deepEqual(await readFile(path.join(dest, publisher)), execFileSync('git', ['show', sha + ':' + publisher], { cwd: root }));
-  const swift = 'Sources/PocketWikiMac/Services/Harness/Memory/PrivateMemoryProjection.swift';
-  assert.deepEqual(await readFile(path.join(dest, swift)), execFileSync('git', ['show', sha + ':' + swift], { cwd: root }));
+  const swiftDir = 'Sources/PocketWikiMac/Services/Harness/Memory';
+  assert.deepEqual((await readdir(path.join(dest, swiftDir))).sort(),
+    ['PocketMemoryHarnessService.swift', 'PrivateMemoryProjection.swift']);
+  for (const swift of ['Tests/Harness/memory/OwnerCaptureWorker.swift',
+    swiftDir + '/PocketMemoryHarnessService.swift', swiftDir + '/PrivateMemoryProjection.swift']) {
+    assert.deepEqual(await readFile(path.join(dest, swift)), execFileSync('git', ['show', sha + ':' + swift], { cwd: root }));
+  }
   const source = 'src/harness/memory/trusted-session-reader.c';
   assert.deepEqual(await readFile(path.join(dest, source)), execFileSync('git', ['show', sha + ':' + source], { cwd: root }));
   await assert.rejects(prepareRecallSources(root, sha, dest, deadline), { code: 'EEXIST' });

@@ -183,6 +183,7 @@
       "script/provision_immutable_bridge_ci.sh",
       "Tests/Harness/memory/capture-materializer.mjs",
       "Tests/Harness/memory/owner-capture.mjs",
+      "Tests/Harness/memory/OwnerCaptureWorker.swift",
       "Tests/Harness/memory/owner-capture.test.mjs",
       "Tests/Harness/memory/capture-materializer.test.mjs",
       "Tests/Harness/memory/CaptureJournalWorker.swift",
