@@ -14,8 +14,9 @@ const OPERATION_MS = 5_000;
 const ensure = value => { if (!value) throw new Error('memory projection proof failed'); };
 
 // Local proof only; no result is an authorization decision by the Kernel.
-export async function runMemoryProjectionProcessProof({ parent, seed = DEFAULT_FIXTURE_SEED }) {
-  if (typeof parent !== 'string' || !path.isAbsolute(parent) || !Number.isSafeInteger(seed) || seed < 0) {
+export async function runMemoryProjectionProcessProof({ parent, seed = DEFAULT_FIXTURE_SEED, swiftBinary }) {
+  if (typeof parent !== 'string' || !path.isAbsolute(parent) || !Number.isSafeInteger(seed) || seed < 0 ||
+      (swiftBinary !== undefined && (typeof swiftBinary !== 'string' || !path.isAbsolute(swiftBinary)))) {
     throw new Error('invalid proof configuration');
   }
   const deadline = Date.now() + TOTAL_MS;
@@ -75,7 +76,7 @@ export async function runMemoryProjectionProcessProof({ parent, seed = DEFAULT_F
       process.send(request, error => { if (error) finish(new Error('producer failed')); });
     });
 
-    child = spawn(process.execPath, [consumer], {env, stdio:['pipe', 'pipe', 'ignore']});
+    child = spawn(swiftBinary ?? process.execPath, swiftBinary ? [] : [consumer], {env, stdio:['pipe', 'pipe', 'ignore']});
     active.add(child);
     let pending, segments = [], length = 0, failed = false;
     const rejectPending = () => {
