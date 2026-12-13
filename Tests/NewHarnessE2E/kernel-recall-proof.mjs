@@ -61,12 +61,24 @@ export const requiredRecallTests = Object.freeze([
   'TestProjectRecallRejectsNonReadingDescriptor'
 ]);
 
-export async function prepareRecallSources(repository, sha, destination, deadline) {
-  if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error('invalid recall source revision');
+export function prepareRecallSources(repository, sha, destination, deadline) {
+  return prepareWorker(repository, sha, destination, deadline, sources);
+}
+
+export function prepareDiagnosticsSources(repository, sha, destination, deadline) {
+  return prepareWorker(repository, sha, destination, deadline, [
+    'Tests/Harness/diagnostics/r1-owner-flow.mjs',
+    'src/harness/diagnostics/r1-projection.mjs', 'src/harness/diagnostics/projection.mjs',
+    'src/harness/contracts/validate.mjs', 'src/harness/contracts/harness-v1.schema.json'
+  ]);
+}
+
+async function prepareWorker(repository, sha, destination, deadline, files) {
+  if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error('invalid worker source revision');
   await mkdir(destination, { mode: 0o700 });
-  for (const source of sources) {
+  for (const source of files) {
     const timeout = Math.min(5_000, deadline - Date.now());
-    if (!(timeout > 0)) throw new Error('recall snapshot deadline exceeded');
+    if (!(timeout > 0)) throw new Error('worker snapshot deadline exceeded');
     const bytes = execFileSync('git', ['cat-file', 'blob', sha + ':' + source], {
       cwd: repository, timeout, maxBuffer: 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe']
     });

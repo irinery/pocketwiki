@@ -10,12 +10,24 @@ export class DiagnosticsR1Projection {
     this.#scope = scope;
     this.#projection = new DiagnosticsProjection(scope);
   }
-  read(scope) { return this.#projection.read(scope); }
+  // The owning transport calls this on denial of this session's credential.
+  // Drop committed state and the staged pages and events together.
+  discard(scope) {
+    if (this.#projection === null) return;
+    if (scope !== this.#scope) throw new Error('scope changed');
+    this.#projection = null;
+    this.#scope = null;
+  }
+  #active() {
+    if (this.#projection === null) throw new Error('diagnostics session discarded');
+    return this.#projection;
+  }
+  read(scope) { return this.#active().read(scope); }
   begin(envelope, scope) {
-    this.#projection.begin(this.#snapshot(envelope), scope);
+    this.#active().begin(this.#snapshot(envelope), scope);
   }
   append(envelope, requestedCursor, scope) {
-    this.#projection.append(this.#snapshot(envelope), requestedCursor, scope);
+    this.#active().append(this.#snapshot(envelope), requestedCursor, scope);
   }
   #snapshot(envelope) {
     if (!validateAgainst('snapshotEnvelope', envelope).valid || envelope.module !== 'diagnostics' ||
@@ -25,6 +37,7 @@ export class DiagnosticsR1Projection {
   // scanned_seq must come from an authoritative, contiguous scan, never be
   // inferred from a quiet connection or a heartbeat.
   applyBatch(batch, scope) {
+    const projection = this.#active();
     if (!batch || Object.getPrototypeOf(batch) !== Object.prototype || Object.keys(batch).sort().join(',') !== 'after_seq,events,scanned_seq' ||
         !Array.isArray(batch.events) || batch.events.length > 100) throw new Error('invalid diagnostics batch');
     const events = batch.events.map(envelope => {
@@ -35,6 +48,6 @@ export class DiagnosticsR1Projection {
         entity_type: envelope.payload.entity_type, entity_key: envelope.payload.entity_key,
         value: envelope.payload.value, committed_at_ms: envelope.committed_at_ms };
     });
-    this.#projection.applyBatch({ after_seq: batch.after_seq, scanned_seq: batch.scanned_seq, events }, scope);
+    projection.applyBatch({ after_seq: batch.after_seq, scanned_seq: batch.scanned_seq, events }, scope);
   }
 }

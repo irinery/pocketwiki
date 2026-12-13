@@ -162,7 +162,19 @@
       "Tests/NewHarnessE2E/probe-go.test.mjs",
       "Tests/NewHarnessE2E/agent-ci-proof.mjs",
       "Tests/NewHarnessE2E/agent-ci-proof.test.mjs",
-      "Tests/NewHarnessE2E/service-probes.mjs"
+      "Tests/NewHarnessE2E/service-probes.mjs",
+      "Tests/Harness/memory/capture-materializer.mjs",
+      "Tests/Harness/memory/capture-materializer.test.mjs",
+      "Tests/Harness/memory/CaptureJournalWorker.swift",
+      "Tests/Harness/memory/CaptureJournalWorkerTests.swift",
+      "src/harness/memory/private-projection.mjs",
+      "Tests/Harness/memory/private-projection.test.mjs",
+      "Tests/Harness/diagnostics/r1-owner-flow.mjs",
+      "Tests/Harness/diagnostics/r1-owner-flow.test.mjs",
+      "Tests/NewHarnessE2E/providers-service.mjs",
+      "Tests/NewHarnessE2E/providers-proof.mjs",
+      "Tests/NewHarnessE2E/providers-proof.test.mjs",
+      "docs/rfcs/new-harness/e2-provider-agents.json"
     ]
   }
 }

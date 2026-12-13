@@ -1,3 +1,4 @@
+import { runProvidersService } from './providers-service.mjs';
 import { runWorkspacesService } from './workspaces-service.mjs';
 import { runPermissionsService } from './permissions-service.mjs';
 import { runComposerService } from './composer-service.mjs';
@@ -53,8 +54,13 @@ try {
   const selected = selectedPairs(stageNumber, surface, matrix)
     .filter(({ scenario }) => !args.onlyService || scenario.id === args.onlyService);
   if (!selected.length) throw configError('nenhum cenário selecionado');
-  const unsupported = selected.filter(({ scenario }) => !['CONTRACT-00', 'LEGACY-00', 'SERVICE-0002', 'UI-0002', 'SERVICE-0005', 'SERVICE-0006', 'SERVICE-0007'].includes(scenario.id));
+  const unsupported = selected.filter(({ scenario }) => !['CONTRACT-00', 'LEGACY-00', 'SERVICE-0002', 'UI-0002', 'SERVICE-0003', 'SERVICE-0005', 'SERVICE-0006', 'SERVICE-0007'].includes(scenario.id));
   if (unsupported.length) throw configError('faltam dependências/handlers dos cenários: ' + unsupported.map(({ scenario }) => scenario.id).join(', '));
+
+  if (selected.some(({ scenario }) => scenario.id === 'SERVICE-0003') &&
+      (process.platform !== 'darwin' || process.arch !== 'arm64')) {
+    throw configError('SERVICE-0003 exige o binário fixado de MiddlewareAuth para Darwin arm64');
+  }
 
   await mkdir(reportDir, { recursive: true });
   tempHome = await mkdtemp(path.join(os.tmpdir(), 'nh-test-runtime-'));
@@ -70,6 +76,7 @@ try {
       ? await runContract(artifactDir, tempHome, baseSHAs, deadline, targetSHA)
       : id === 'LEGACY-00' ? await runLegacy(pair.surface, artifactDir, tempHome, deadline, targetSHA)
       : id === 'SERVICE-0002' ? await runRuntimeService(artifactDir, tempHome, targetSHA, baseSHAs)
+      : id === 'SERVICE-0003' ? await runProvidersService({ kernelRoot, middlewareRoot, artifactDir, tempHome, identity, deadline })
       : id === 'SERVICE-0005' ? await runComposerService({ root, kernelRoot, artifactDir, tempHome, identity, deadline })
       : id === 'SERVICE-0006' ? await runPermissionsService({ root, kernelRoot, artifactDir, tempHome, identity, deadline })
       : id === 'SERVICE-0007' ? await runWorkspacesService({ root, kernelRoot, artifactDir, tempHome, identity, deadline })
@@ -118,7 +125,7 @@ function parseArgs(values) {
     if (values[i] === '--stage') parsed.stage = values[++i];
     else if (values[i] === '--surface') parsed.surface = values[++i];
     else if (values[i] === '--only-service') {
-      if (parsed.onlyService || !['SERVICE-0005', 'SERVICE-0006', 'SERVICE-0007'].includes(values[++i])) throw configError('serviço isolado indisponível');
+      if (parsed.onlyService || !['SERVICE-0003', 'SERVICE-0005', 'SERVICE-0006', 'SERVICE-0007'].includes(values[++i])) throw configError('serviço isolado indisponível');
       parsed.onlyService = values[i];
     }
     else if (values[i] === '--report-dir') parsed.reportDir = values[++i];

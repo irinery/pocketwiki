@@ -277,7 +277,7 @@ O verificador exige as quatro provas de host, binding, Git e cliente R1. Cada pr
 
 A prova cobre reabertura do banco sob o mesmo host. Não habilita reanexar descritores após perda do host nem usar um repositório externo onde outro processo possa trocar arquivos durante o Git. A política para esses diretórios permanece fechada.
 
-## Provas parciais dos três serviços restantes
+## Probes avulsos de providers, memória e diagnósticos
 
 O comando abaixo roda cada integração em série com prazo de 180 segundos por serviço. Use checkouts limpos nos pins de `e2-dependency-pins.json`, caches Go locais já populados, Go 1.26.0, Node, cc e Swift 6. O binário do provider tem pin de Darwin arm64. O teste do owner Unix precisa de usuário sem privilégios e caminho curto para o socket. Use uma raiz temporária privada nova. O comando preserva as fixtures sintéticas e os snapshots locais. Compartilhe somente os resumos `*.partial.json`.
 
@@ -296,13 +296,15 @@ Para repetir uma integração, acrescente `--only-service SERVICE-0013` ao coman
 | 0013 | Captura com perda de confirmação, journal interrompido, CAS, replay e leitura por descritor sob grants de thread e projeto | Autoridade de captura, proteção da árvore em produção, recuperação e aprovação de exportação |
 | 0016 | Host privado, falha isolada da ponte, prévia e bytes aprovados, truncamento, revogação e replay | Exportação de logs negociada e cliente público |
 
-O adaptador de diagnóstico R1 aceita snapshots e upserts inline já decodificados. O teste de unidade exige o avanço de sequência fornecido por uma varredura autorizada. A ligação ao transporte permanece pendente.
+O cliente JS de diagnóstico R1 consome duas páginas autenticadas no host privado e aplica uma única vez o evento 4 depois de pular a sequência 3 de outro escopo. A prova recusa o cursor de outro principal e limpa a projeção após revogação. O checkpoint da varredura é privado. O transporte público, o filtro de run e a negociação para exportar logs seguem pendentes.
 
-### Provas do agente Linux e da raiz física
+Em 0013, a prova grava 101 notas com uma credencial separada. Durante a paginação de 50 + 50 + 1 notas ela grava outra, reaplica o evento duplicado e confere o estado com uma segunda leitura de 100 + 2.
 
-O runner Darwin exige a recusa explícita da execução sem suporte em `sealedexec`. A prova Linux das duas contas continua separada. Em 0007, o ledger aceita 120 bytes em `base_branch` e recusa entradas maiores inclusive em reset antes de consultar o guard ou gravar. O schema de settings admite 4.096 bytes. O limite operacional de branch segue em 120.
+### Providers em macOS e Linux e raiz física
 
-Para conferir o CLI sintético no mesmo SHA do Kernel, use `node Tests/NewHarnessE2E/agent-ci-proof.mjs ID_DA_EXECUCAO` com o `gh` autenticado no GitHub. A verificação exige uma execução manual concluída com sucesso de `runtime-e1.yml`, o job Linux da mesma tentativa, a etapa de isolamento e os dois testes. O resumo inclui o digest do ELF compilado pelo job. A conta A deve concluir a chamada em voo após a seleção de B e o prompt seguinte deve usar B. Conta estrangeira, provider inválido, binding adulterado e versão fora da lista impedem o lançamento. A divergência no retorno de `--version` bloqueia o app-server. Essa evidência suplementar do driver com atestação sintética permanece separada da prova local com JS e Swift. A lista de versões de produção continua vazia.
+O runner Darwin exige a recusa explícita da execução sem suporte em `sealedexec`. A prova de agente macOS da CI usa um executável sintético provisionado pelo root em diretório protegido e um build exclusivo de teste. A prova Linux usa um namespace sem rede. No Mac, o teste intercepta a inferência e verifica o destino, sem afirmar isolamento de rede pelo sistema operacional. Em 0007, o ledger aceita 120 bytes em `base_branch` e recusa entradas maiores inclusive em reset antes de consultar o guard ou gravar. O schema de settings admite 4.096 bytes. O limite operacional de branch segue em 120.
+
+Para conferir o CLI sintético no mesmo SHA do Kernel, use `node Tests/NewHarnessE2E/agent-ci-proof.mjs ID_DA_EXECUCAO` com o `gh` autenticado no GitHub. A verificação exige uma execução manual concluída com sucesso de `runtime-e1.yml`, o job Linux da mesma tentativa, a etapa de isolamento e os dois testes. O resumo inclui o digest do ELF compilado pelo job. A conta A deve concluir a chamada em voo após a seleção de B e o prompt seguinte deve usar B. Conta estrangeira, provider inválido, binding adulterado e versão fora da lista impedem o lançamento. A divergência no retorno de `--version` bloqueia o app-server. A opção `--both` exige ainda o agente macOS e o catálogo misto nas duas plataformas. O comando de serviço com `--only-service SERVICE-0003` exige esse resumo fixado junto com a execução local do owner. Os clientes JS e Swift paginam e retomam o stream. Em processo separado, o owner cai depois do commit e antes do ACK. Duas retentativas após a reabertura recuperam um único recibo e binding sem repetir o adapter. O bearer anterior e a consulta de outro principal são recusados. A lista de versões de produção continua vazia.
 
 Em 0007, o host provisiona os três diretórios em uma única transação e retém os descritores originais. Na prova por socket Unix, trocar o diretório antes da preparação ou durante a espera pelo commit impede uma nova lease. A troca após o commit suprime a publicação. A reabertura sem os descritores não permite repetir o registro nem a preparação. A reabertura com o conjunto original preserva os receipts. A comparação de componentes e inodes só vale nos instantes verificados. Operações Git ainda exigem proteção contra alterações concorrentes durante o uso dos arquivos.
 

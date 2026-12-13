@@ -36,3 +36,29 @@ test('recusa envelopes R1 divergentes sem mudar cache confirmado', () => {
   assert.throws(()=>p.begin(page([runtime],{next_cursor:null}),scope));
   assert.throws(()=>p.read({...scope}));assert.deepEqual(p.read(scope),before);
 });
+
+test('descarte da sessão bloqueia leitura, páginas e replay de forma irreversível', () => {
+  const scope = auth(), p = new DiagnosticsR1Projection(scope);
+  const first = page([runtime], {next_cursor:cursor});
+  const second = page([bridge]);
+  const batch = {after_seq:8,scanned_seq:10,events:[event()]};
+  p.begin(page([bridge]),scope);
+  p.begin(first,scope);
+  p.applyBatch(batch,scope);
+  assert.throws(() => p.discard({...scope}), {message:'scope changed'});
+  assert.deepEqual(p.read(scope).components,[bridge]);
+
+  p.discard(scope);
+  p.discard(scope);
+  for (const operation of [
+    () => p.read(scope),
+    () => p.begin(first,scope),
+    () => p.append(second,cursor,scope),
+    () => p.applyBatch(batch,scope),
+  ]) assert.throws(operation,{message:'diagnostics session discarded'});
+
+  const next = auth(), replacement = new DiagnosticsR1Projection(next);
+  replacement.begin(page([runtime]),next);
+  assert.deepEqual(replacement.read(next).components,[runtime]);
+  assert.throws(() => p.read(next),{message:'diagnostics session discarded'});
+});

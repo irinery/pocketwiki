@@ -37,3 +37,15 @@ export function verifyProviderClients(stdout, identity) {
     lines.some(line => line.endsWith('provider rig language=' + client + tail)))) throw new Error('provider identity mismatch');
   return clients;
 }
+
+const restart = Object.freeze({
+  owner_restarted:true, lost_ack:true, duplicates:2, receipts:1, bindings:1, provider_events:2,
+  replay_adapter_calls:0, same_result:true, old_bearer_denied:true, foreign_result_denied:true
+});
+
+export function verifyLostAck(stdout) {
+  const lines = stdout.split(/\r?\n/).filter(line => line.includes('PROVIDER_LOST_ACK_PROOF'));
+  const match = /^ +provider_session_middleware_test\.go:[1-9]\d*: PROVIDER_LOST_ACK_PROOF (\{.*\})$/.exec(lines[0] || '');
+  if (lines.length !== 1 || match?.[1] !== JSON.stringify(restart)) throw new Error('invalid provider restart evidence');
+  return { ...restart };
+}

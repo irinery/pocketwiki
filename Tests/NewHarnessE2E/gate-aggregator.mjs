@@ -1,3 +1,4 @@
+import { validateProvidersArtifact } from './providers-proof.mjs';
 import { validateWorkspacesArtifact } from './workspaces-proof.mjs';
 import { validatePermissionsArtifact } from './permissions-proof.mjs';
 import { validateComposerArtifact } from './composer-proof.mjs';
@@ -11,6 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const serviceVerifiers = new Map([
+  ['SERVICE-0003', ['providers_proof_path', validateProvidersArtifact]],
   ['SERVICE-0005', ['composer_proof_path', validateComposerArtifact]],
   ['SERVICE-0006', ['permissions_proof_path', validatePermissionsArtifact]],
   ['SERVICE-0007', ['workspaces_proof_path', validateWorkspacesArtifact]]

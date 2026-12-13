@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MemoryHarnessService } from '../../../src/harness/memory/service.mjs';
 import { LocalCredentialHost } from '../../../src/harness/local-host.mjs';
-import { memoryProofIdentities } from './service-proof-fixture.mjs';
+import { extraNoteActors, memoryProofIdentities, memoryProofNamespace } from './service-proof-fixture.mjs';
 import { installCrashBarrier } from './crash-barrier.mjs';
 
 const [root, readerPath, fixtureSeed] = process.argv.slice(2);
@@ -26,9 +26,19 @@ function prepareReader() {
   });
 }
 
-async function execute({ actor, method, input, interrupt }) {
+async function execute({ actor, method, input, interrupt }, identities = memoryProofIdentities(Number(fixtureSeed))) {
   if (method === 'prepareReader') return prepareReader();
-  const identities = memoryProofIdentities(Number(fixtureSeed));
+  if (method === 'seedNotes' && actor === 'project' && input === undefined) {
+    // Reuse the process, never the credential or the policy of a different
+    // thread. Each note goes through the same service and durable CAS.
+    for (const name of extraNoteActors) {
+      const result = await execute({ actor:name, method:'notePut',
+        input:{ namespace:memoryProofNamespace(identities[name]), content:name, expected_revision:0 }
+      }, identities);
+      if (result?.revision !== 1) throw new Error('Invalid seed revision');
+    }
+    return extraNoteActors.length;
+  }
   if (!methods.has(method) || !Object.hasOwn(identities, actor)) throw new Error('Invalid proof request');
   const { principal_id, environment_id, project_id, thread_id } = identities[actor];
   if (interrupt && actor === 'interrupted' && method === 'captureScoped') {

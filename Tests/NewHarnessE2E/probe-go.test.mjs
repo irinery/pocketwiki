@@ -37,3 +37,15 @@ test('a partial probe cannot be used as an E2 gate report', () => {
   const matrix = { cases: [{ id: scenario, stage: 2, surfaces: ['service'] }] };
   assert.throws(() => aggregateReports('E2', [partial], matrix), /invalid or missing/);
 });
+
+test('provider recovery requires one exact marker and no new adapter calls', async () => {
+  const { verifyLostAck } = await import('./probe-go.mjs');
+  const line = '    provider_session_middleware_test.go:234: PROVIDER_LOST_ACK_PROOF ' +
+    '{"owner_restarted":true,"lost_ack":true,"duplicates":2,"receipts":1,"bindings":1,"provider_events":2,' +
+    '"replay_adapter_calls":0,"same_result":true,"old_bearer_denied":true,"foreign_result_denied":true}';
+  assert.equal(verifyLostAck(line).duplicates, 2);
+  for (const invalid of ['', line + '\n' + line, line.replace('calls":0', 'calls":1'), line.replace('true', 'false'),
+    line.replace('bindings":1', 'bindings":2'), line.replace('receipts":1', 'receipts":2,"receipts":1')]) {
+    assert.throws(() => verifyLostAck(invalid));
+  }
+});

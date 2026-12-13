@@ -10,8 +10,8 @@ import { readDependencyPins } from './dependency-pins.mjs';
 import { exportGitSnapshot } from './git-snapshot.mjs';
 import { isolatedEnvironment } from './isolated-environment.mjs';
 import { runWithinDeadline } from './deadline-sync.mjs';
-import { verifyGoTests, verifyProviderClients } from './probe-go.mjs';
-import { prepareRecallSources, recallCases, descriptorCases, captureCases, captureFileCases, captureReplayCases, reconcileCases, requiredRecallTests } from './kernel-recall-proof.mjs';
+import { verifyGoTests, verifyProviderClients, verifyLostAck } from './probe-go.mjs';
+import { prepareDiagnosticsSources, prepareRecallSources, recallCases, descriptorCases, captureCases, captureFileCases, captureReplayCases, reconcileCases, requiredRecallTests } from './kernel-recall-proof.mjs';
 import { runMemoryServiceProof } from './memory-service.mjs';
 import { observeDiagnostics } from './diagnostics-probe.mjs';
 
@@ -20,8 +20,11 @@ const scenarios = ['SERVICE-0003', 'SERVICE-0013', 'SERVICE-0016'];
 const binaryDigest = '2984245aefc3da494f3e6951a051bf60df4158b5d7ea0c7ebe81234ad5359ada';
 let step = 'argumentos';
 
-async function probe(scenario, home, identity, kernelRoot, authRoot) {
-  const deadline = Date.now() + 180_000;
+export async function probe(scenario, home, identity, kernelRoot, authRoot, deadline = Date.now() + 180_000) {
+  if (scenario === 'SERVICE-0003' && (process.platform !== 'darwin' || process.arch !== 'arm64')) {
+    step = 'SERVICE-0003 exige Darwin arm64';
+    throw new Error();
+  }
   step = 'snapshot do Kernel';
   const kernel = await exportGitSnapshot(kernelRoot, identity.pocketkernel_sha, path.join(home, 'kernel'), deadline);
   const { GOMODCACHE, GOCACHE } = process.env;
@@ -85,8 +88,13 @@ async function probe(scenario, home, identity, kernelRoot, authRoot) {
     step = 'clientes JS e Swift, política de conta e troca de provider';
     const wiki = await exportGitSnapshot(root, identity.pocketwiki_sha, path.join(home, 'wiki'), deadline);
     const session = 'TestProviderSessionWithMiddlewareProcess';
+    const failures = 'TestOwnerHTTPProviderDomainFailures';
     const result = await tests({
-      'harness/datastore': [session, session + '/WikiOwnerFlow-js', session + '/WikiOwnerFlow-swift'],
+      'harness/datastore': [session, session + '/WikiOwnerFlow-js', session + '/WikiOwnerFlow-swift',
+        session + '/LostACKRestart', 'TestOwnerHTTPProviderErrorWikiSchema',
+        ...[1,2,3].map(mode => 'TestOwnerHTTPProviderErrorWikiSchema/' + mode), failures,
+        ...['ERR_PROVIDER_UNAVAILABLE1', 'ERR_CATALOG_STALE2', 'ERR_UNSUPPORTED3',
+          'ERR_UNAVAILABLE4', 'ERR_CATALOG_STALE5', 'ERR_UNSUPPORTED6'].map(name => failures + '/' + name)],
       'harness/providers/sealedexec': ['TestOtherPlatformsFailClosed'],
       'internal/harnessprovider/testrig': ['TestMiddlewareProcessThroughHTTPHost'],
       'harness/providers': ['TestMiddlewareProcessInferenceAndAccountSwitch', 'TestRejectedSelectionsSpawnNoCodexProcess',
@@ -94,8 +102,9 @@ async function probe(scenario, home, identity, kernelRoot, authRoot) {
     }, { PK_WIKI_DIR: wiki, NH_MIDDLEWARE_BINARY: binary, NH_MIDDLEWARE_BINARY_SHA256: binaryDigest,
       NH_MIDDLEWARE_SOURCE_SHA: identity.middlewareauth_sha }, ['-tags', 'nhmiddleware']);
     return { observations: { clients: verifyProviderClients(result.stdout, identity), binary_sha256: binaryDigest,
+      restart: verifyLostAck(result.stdout), http_failures: [503, 409, 422],
       account_switch: true, rejected_before_spawn: true, darwin_sealed_exec_denied: true, upstream: 'lmstudio_loopback_fixture' },
-      missing: ['production_cli_agent', 'installed_listener', 'production_auth_rotation', 'restart_recovery'] };
+      missing: ['production_cli_agent', 'installed_listener', 'production_auth_rotation', 'hosted_agent_evidence'] };
   }
   if (scenario !== 'SERVICE-0016') throw new Error();
   step = 'limite em bytes, recusa, expiração e retomada da exportação';
@@ -105,10 +114,13 @@ async function probe(scenario, home, identity, kernelRoot, authRoot) {
       'TestExportHealthGuardedRejectsChangedStoredPreview', 'TestExportHealthGuardedExpiryBoundary', 'TestExportHealthGuardedFencedRecovery']
   });
   step = 'host privado, exportação aprovada e replay de diagnóstico';
+  const wiki = await prepareDiagnosticsSources(root, identity.pocketwiki_sha, path.join(home, 'wiki'), deadline);
   const observations = await observeDiagnostics({ home, binary, identity, runHost: env =>
-    tests({ 'internal/harnessauth': ['TestHealthHostWithPrivateMiddleware'] }, env, ['-tags', 'nhmiddlewareproduction']) });
-  return { observations: { ...observations, binary_sha256: localDigest, guarded_export: true, byte_limit: true },
-    missing: ['negotiated_log_export', 'public_r1_client', 'production_provisioning'] };
+    tests({ 'internal/harnessauth': ['TestHealthHostWithPrivateMiddleware', 'TestHealthHostWithPrivateMiddleware/R1Client'] },
+      { ...env, PK_WIKI_DIR: wiki, PK_NODE_BINARY: process.execPath }, ['-tags', 'nhmiddlewareproduction']) });
+  return { observations: { ...observations, binary_sha256: localDigest, guarded_export: true, byte_limit: true,
+      r1_client: { pages: 2, boundary: 2, scanned: 4, applied: 1, foreign_cursor_denied: true, revoked: true } },
+    missing: ['negotiated_log_export', 'public_r1_transport', 'production_provisioning'] };
 }
 
 async function main() {
@@ -145,7 +157,7 @@ async function main() {
   }
 }
 
-main().catch(() => {
+if (process.argv[1] === fileURLToPath(import.meta.url)) main().catch(() => {
   console.error('Falha na etapa de ' + step);
   process.exitCode = 2;
 });

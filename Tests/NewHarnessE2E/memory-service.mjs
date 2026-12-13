@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateAgainst } from '../../src/harness/contracts/validate.mjs';
 import { PrivateMemoryProjection } from '../../src/harness/memory/private-projection.mjs';
-import { memoryProofIdentities, memoryProofNamespace } from '../Harness/memory/service-proof-fixture.mjs';
+import { extraNoteActors, memoryProofIdentities, memoryProofNamespace } from '../Harness/memory/service-proof-fixture.mjs';
 import { DEFAULT_FIXTURE_SEED, fixtureUUID } from '../Harness/runtime/fixture-identities.mjs';
 
 const worker = fileURLToPath(new URL('../Harness/memory/service-proof-worker.mjs', import.meta.url));
@@ -221,10 +221,12 @@ async function executeProof(workDir, deadline, seed) {
   assert.equal(winner?.revision, 1);
   await result('a2', 'notePut', note('a2', 'nota 2'));
   await result('a3', 'notePut', note('a3', 'nota 3'));
+  assert.equal(await result('project', 'seedNotes'), 98);
   const namespace = ns('project');
   const clientScope = { ...identities.project };
   const projection = new PrivateMemoryProjection(clientScope);
-  const first = await result('project', 'snapshot', { namespace, page_size:1 });
+  const first = await result('project', 'snapshot', { namespace, page_size:50 });
+  assert.equal(first.as_of_seq, 101);
   projection.begin(first, clientScope);
   const [second] = await finishConcurrent([
     result('project', 'snapshot', { namespace, cursor:first.next_cursor }),
@@ -243,20 +245,27 @@ async function executeProof(workDir, deadline, seed) {
   projection.append(second, first.next_cursor, clientScope);
   const third = await result('project', 'snapshot', { namespace, cursor:second.next_cursor });
   projection.append(third, second.next_cursor, clientScope);
-  const pages = [first,second,third];
-  assert.ok(pages.every(page => validateAgainst('memoryFeatureSnapshot', page).valid && page.notes.length === 1 &&
+  const pages = [first, second, third];
+  assert.deepEqual(pages.map(page => page.notes.length), [50, 50, 1]);
+  assert.ok(pages.every(page => validateAgainst('memoryFeatureSnapshot', page).valid &&
     page.snapshot_id === first.snapshot_id && page.as_of_seq === first.as_of_seq));
   assert.equal(third.next_cursor, undefined);
   const after = projection.read(clientScope);
   assert.equal(after.seq, changed[0].sequence);
   const projected = new Map(after.notes.map(item => [item.namespace.thread_id,item]));
-  assert.deepEqual([...projected.keys()].sort(), ['a', 'a2', 'a3','a4'].map(actor => ns(actor).thread_id).sort());
+  assert.deepEqual([...projected.keys()].sort(), ['a', 'a2', 'a3', 'a4', ...extraNoteActors].map(actor => ns(actor).thread_id).sort());
   assert.equal(projected.get(ns('a').thread_id).content, winner.content);
   projection.applyBatch(replayBatch,clientScope);
   assert.deepEqual(projection.read(clientScope),after);
   assert.throws(() => projection.read({...clientScope,project_id:ns('b').project_id}));
-  const fresh = await result('project', 'snapshot', { namespace });
-  assert.deepEqual(projected, new Map(fresh.notes.map(item => [item.namespace.thread_id, item])));
+  const fresh = await result('project', 'snapshot', { namespace, page_size:100 });
+  const end = await result('project', 'snapshot', { namespace, cursor:fresh.next_cursor });
+  assert.equal(fresh.as_of_seq, 102);
+  assert.equal(end.snapshot_id, fresh.snapshot_id);
+  assert.equal(end.as_of_seq, fresh.as_of_seq);
+  assert.equal(end.next_cursor, undefined);
+  assert.deepEqual([fresh.notes.length, end.notes.length], [100, 2]);
+  assert.deepEqual(after.notes, [...fresh.notes, ...end.notes]);
   const applied = after.seq - first.as_of_seq;
 
   const interrupted = batch('interrupted', 'interruptedfixture');
@@ -301,7 +310,7 @@ async function executeProof(workDir, deadline, seed) {
     checks:{ '01-01':{ hashes_verified:ranked.hits.length, scopes:3 },
       '01-02':{ ack_lost:true, separate_processes:true, persisted_messages:1, accepted_keys_stable:true },
       '01-03':{ mapped:true, cas_conflicts:1 }, '01-04':{ traversal_denied:true, symlink_denied:true, historical_only:true },
-      '01-05':{ pages:pages.length, as_of_seq:first.as_of_seq, events_applied:applied } },
+      '01-05':{ pages:pages.length, as_of_seq:first.as_of_seq, events_applied:applied, final_notes:projected.size } },
     additional:{ ingest_collision_rejected:true, interrupted_intent_preserved:true, portable_export_redacted:true },
     missing:['kernel_authorization_and_association', 'production_recall_lease', 'authorized_recovery', 'export_approval',
       'product_client_replay', 'pinned_e2_and_swift_parity'] };
