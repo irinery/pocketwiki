@@ -270,6 +270,7 @@ jobs:
           export GOCACHE GOMODCACHE
           reports="$RUNNER_TEMP/nh-inherited-e2"
           if [ "$SCENARIO" = SERVICE-0003 ]; then
+            mkdir -m 700 "$reports"
             exec node Tests/NewHarnessE2E/runner.mjs --stage E2 --surface service --only-service SERVICE-0003 \
               --retain-workdir --report-dir "$reports/0003"
           fi
