@@ -319,7 +319,19 @@ final class Legacy00UITests: XCTestCase {
         XCTAssertTrue(aiTab.waitForExistence(timeout: 10), "A aba IA não expôs accessibility ID")
         aiTab.click()
 
-        app.buttons["legacy.ai.settings.open"].click()
+        // The tab selection precedes the SwiftUI layout of the compact provider panel.
+        let openSettings = app.buttons["legacy.ai.settings.open"]
+        let ready = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND enabled == true AND hittable == true"),
+            object: openSettings
+        )
+        guard XCTWaiter.wait(for: [ready], timeout: 10) == .completed else {
+            if !openSettings.exists { XCTFail("Botão de configuração ausente"); return }
+            if !openSettings.isEnabled { XCTFail("Botão de configuração desabilitado"); return }
+            XCTFail("Botão de configuração fora da área clicável")
+            return
+        }
+        openSettings.click()
         let settings = app.sheets.firstMatch
         XCTAssertTrue(settings.waitForExistence(timeout: 10), "As configurações avançadas do provider não abriram")
         let baseURL = settings.textFields["legacy.ai.auth.baseUrl"]

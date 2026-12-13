@@ -11,9 +11,14 @@ struct PocketWikiMacApp: App {
     #endif
 
     private var defaultWindowSize: (width: Double, height: Double) {
-        ProcessInfo.processInfo.environment["NH_TEST_FIXTURE_PROVIDER_URL"] == nil
-            ? (1440, 900)
-            : (1000, 700)
+        guard ProcessInfo.processInfo.environment["NH_TEST_FIXTURE_PROVIDER_URL"] != nil else { return (1440, 900) }
+        #if NH_RUNTIME_TEST_HOOK
+        // Preserve the legacy content area when the test mounts its runtime panel above it.
+        if ProcessInfo.processInfo.environment["NH_RUNTIME_LEGACY_UI"] == "1" {
+            return (1000, 700 + NHRuntimeLegacySlot.height)
+        }
+        #endif
+        return (1000, 700)
     }
 
     var body: some Scene {
@@ -21,7 +26,7 @@ struct PocketWikiMacApp: App {
             Group {
                 #if NH_RUNTIME_TEST_HOOK
                 if ProcessInfo.processInfo.environment["NH_RUNTIME_LEGACY_UI"] == "1" {
-                    VStack { if runtimeTestReady { NHRuntimeLegacySlot() }; ContentView(store: store, updater: updater) }
+                    VStack(spacing: 0) { if runtimeTestReady { NHRuntimeLegacySlot() }; ContentView(store: store, updater: updater) }
                 } else { ContentView(store: store, updater: updater) }
                 #else
                 ContentView(store: store, updater: updater)
@@ -81,7 +86,7 @@ struct PocketWikiMacApp: App {
               let screen = window.screen ?? NSScreen.main else { return }
         let visible = screen.visibleFrame.insetBy(dx: 12, dy: 12)
         let width = min(1000, visible.width)
-        let height = min(700, visible.height)
+        let height = min(CGFloat(defaultWindowSize.height), visible.height)
         window.setFrame(
             NSRect(x: visible.midX - width / 2, y: visible.midY - height / 2, width: width, height: height),
             display: true
@@ -104,6 +109,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 #if NH_RUNTIME_TEST_HOOK
 private struct NHRuntimeLegacySlot: View {
+    static let height: Double = 180
     @StateObject private var session: RuntimeUISession
     init() {
         let env = ProcessInfo.processInfo.environment
@@ -119,6 +125,6 @@ private struct NHRuntimeLegacySlot: View {
         }
         _session = StateObject(wrappedValue: session)
     }
-    var body: some View { RuntimePanel(session: session).frame(height: 180).accessibilityElement(children: .contain).accessibilityIdentifier("runtime-test-slot") }
+    var body: some View { RuntimePanel(session: session).frame(height: Self.height).accessibilityElement(children: .contain).accessibilityIdentifier("runtime-test-slot") }
 }
 #endif

@@ -269,6 +269,9 @@ jobs:
             sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
           fi
           sh scripts/install-xcodegen-ci.sh
+      - name: Exercise macOS on the service host
+        if: inputs.same_host && matrix.scenario == 'CONTRACT-00'
+        run: node Tests/NewHarnessE2E/runner.mjs --stage E2 --surface macos --retain-workdir --report-dir "$RUNNER_TEMP/nh-e2-native"
       - name: Run isolated E2 scenario
         if: matrix.scenario == 'macos' || matrix.scenario == 'CONTRACT-00'
         env:
@@ -284,7 +287,7 @@ jobs:
         if: "!cancelled() && matrix.scenario == 'macos' && steps.pins.outcome == 'success'"
         run: node Tests/NewHarnessE2E/runner.mjs --stage E2 --surface web --retain-workdir --report-dir "$RUNNER_TEMP/nh-inherited-e2/web"
       - name: Check pinned service integrations and partial probes
-        if: "!cancelled() && matrix.scenario != 'macos' && steps.pins.outcome == 'success'"
+        if: "!cancelled() && (!inputs.same_host || success()) && matrix.scenario != 'macos' && steps.pins.outcome == 'success'"
         env:
           SCENARIO: ${{ matrix.scenario }}
           TMPDIR: /tmp
@@ -385,11 +388,8 @@ jobs:
             failed=1
           fi
           exit "$failed"
-      - name: Exercise macOS on the service host
-        if: "!cancelled() && inputs.same_host && matrix.scenario == 'CONTRACT-00' && steps.pins.outcome == 'success'"
-        run: node Tests/NewHarnessE2E/runner.mjs --stage E2 --surface macos --retain-workdir --report-dir "$RUNNER_TEMP/nh-inherited-e2/macos"
       - name: Exercise Chromium on the service host
-        if: "!cancelled() && inputs.same_host && matrix.scenario == 'CONTRACT-00' && steps.pins.outcome == 'success'"
+        if: inputs.same_host && matrix.scenario == 'CONTRACT-00'
         run: node Tests/NewHarnessE2E/runner.mjs --stage E2 --surface web --retain-workdir --report-dir "$RUNNER_TEMP/nh-inherited-e2/web"
       - name: Verify artifacts and identities on the producing runner
         if: matrix.scenario != 'partial'
@@ -398,7 +398,7 @@ jobs:
           SAME_HOST: ${{ inputs.same_host }}
         run: |
           shopt -s nullglob
-          node --input-type=module - "$RUNNER_TEMP"/nh-inherited-e2/e2-*.json "$RUNNER_TEMP"/nh-inherited-e2/*/e2-*.json <<'NODE'
+          node --input-type=module - "$RUNNER_TEMP"/nh-e2-native/e2-*.json "$RUNNER_TEMP"/nh-inherited-e2/e2-*.json "$RUNNER_TEMP"/nh-inherited-e2/*/e2-*.json <<'NODE'
           import { targetIdentity, auditE2Group, aggregateReportFiles, assertPinnedDependencies } from './Tests/NewHarnessE2E/gate-aggregator.mjs';
           import { readDependencyPins } from './Tests/NewHarnessE2E/dependency-pins.mjs';
           const { POCKETKERNEL_NH00_ROOT, MIDDLEWAREAUTH_NHTEST_ROOT, GITHUB_SHA, SCENARIO } = process.env;
@@ -428,13 +428,13 @@ jobs:
       - name: Summarize test results
         if: always()
         run: |
-          for report in "$RUNNER_TEMP"/nh-inherited-e2/e2-*.json "$RUNNER_TEMP"/nh-inherited-e2/*/e2-*.json; do
+          for report in "$RUNNER_TEMP"/nh-e2-native/e2-*.json "$RUNNER_TEMP"/nh-inherited-e2/e2-*.json "$RUNNER_TEMP"/nh-inherited-e2/*/e2-*.json; do
             test -f "$report" || continue
             jq '{stage, pocketwiki_sha, pocketkernel_sha, middlewareauth_sha, fixture_sha256, cases: [.cases[] | {id,surface,status}]}' "$report"
           done
           # Emit only known case IDs and numeric XCTest source locations.
           # Raw assertion messages contain the app's accessibility contents.
-          for dir in "$RUNNER_TEMP"/nh-inherited-e2/{,macos/}e2-macos/ui-0002-macos; do
+          for dir in "$RUNNER_TEMP"/{nh-inherited-e2,nh-e2-native}/e2-macos/ui-0002-macos; do
             if [ -f "$dir/result.json" ]; then
               jq -c '[.cases[] | select(.id == "02-01" or .id == "02-02" or .id == "02-03" or .id == "02-04")
                 | {id,passed:(.status=="passed")}]' "$dir/result.json"
@@ -444,7 +444,7 @@ jobs:
             fi
           done
           for reason in 'Timed out while enabling automation mode' 'TEST BUILD FAILED' 'TEST EXECUTE FAILED' 'cannot find type' 'no such module' 'failed to resolve dependencies' 'disk quota exceeded' 'No space left on device'; do
-            if grep -riqF --include='*.log' -- "$reason" "$RUNNER_TEMP/nh-inherited-e2" 2>/dev/null; then
+            if grep -riqF --include='*.log' -- "$reason" "$RUNNER_TEMP/nh-inherited-e2" "$RUNNER_TEMP/nh-e2-native" 2>/dev/null; then
               printf 'Failure category: %s\n' "$reason"
             fi
           done
