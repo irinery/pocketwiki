@@ -46,6 +46,9 @@ const settlementCases = [
 ];
 
 export const requiredRecallTests = Object.freeze([
+  'TestUniqueCaptureJSON', 'TestValidatedCaptureOutputsCanonicalizesReviewedRecords',
+  'TestValidatedCaptureOutputsRejectsChangedTranscript', 'TestValidatedCaptureOutputsRejectsInvalidJournal',
+  'TestValidatedCaptureOutputsCountsCanonicalBytes',
   'TestCaptureFilesAnchored', ...captureFileCases.map(part => 'TestCaptureFilesAnchored/' + part),
   'TestCaptureProcessReplay', ...captureReplayCases.map(part => 'TestCaptureProcessReplay/' + part),
   'TestCaptureReconcileRefuses', ...reconcileCases.map(part => 'TestCaptureReconcileRefuses/' + part),
