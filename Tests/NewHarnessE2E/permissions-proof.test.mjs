@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parsePermissionsProof, parseDecisionProof } from './permissions-proof.mjs';
+import { parsePermissionsProof, parseDecisionProof, parseEffectProof, parseGlobalPermissionProof } from './permissions-proof.mjs';
 
 const observation = { approval_receipts:0, callback_calls:0, closed_handle_error:'ERR_NOT_RESUMABLE', conflict_count:1,
   denial_revision:2, denial_status:'denied', effect_intents:0, event_seq:3, events_after_boundary:1,
@@ -50,4 +50,28 @@ test('private receipts preserve the winner, replay and rollback without exposing
   }
   assert.throws(() => parseDecisionProof({ status:0, stdout:log(value) + log(value) }));
   assert.throws(() => parseDecisionProof({ status:0, stdout:log(value).replace('PASS', 'SKIP') }));
+});
+
+test('isolates local, global and effect markers and requires exact, sanitized proofs', () => {
+  const effect = { type:'permissions-literal-effect', version:1, writes:1, callback_calls:0,
+    durable_state:'succeeded', failed_output:'uncertain', blocked:5, recovered_receipt:true, replay_duplicate:true };
+  const global = { type:'permissions-global-read', version:1, snapshot_pages:3, snapshot_requests:3, replay_pages:5,
+    global_frames_scanned:5, non_permission_frames:3, permission_events:2, events_applied:2, events_deduplicated:2,
+    decision_receipts:2, decision_duplicates:2, foreign_denials:3, revoked_denials:3, callback_calls:0 };
+  const run = (file, marker, name, value) => '    ' + file + '_test.go:42: ' + marker + ' ' + JSON.stringify(value) +
+    '\n--- PASS: ' + name + ' (0.01s)\n';
+  const emitEffect = value => run('literal_output', 'EFFECT_PROOF', 'TestLiteralEffectIntegration', value);
+  const emitGlobal = value => run('global_read', 'GLOBAL_PERMISSIONS_PROOF', 'TestGlobalPermissionSnapshotReplay', value);
+  const mixed = { status:0, stdout:frame(observation) + '\n' + passed + '\n' + emitEffect(effect) + emitGlobal(global) };
+  assert.deepEqual(parsePermissionsProof(mixed), observation);
+  assert.deepEqual(parseGlobalPermissionProof(mixed), global);
+  assert.deepEqual(parseEffectProof(mixed), effect);
+  for (const [value, emit, parse] of [[effect, emitEffect, parseEffectProof], [global, emitGlobal, parseGlobalPermissionProof]]) {
+    for (const key of Object.keys(value)) {
+      assert.throws(() => parse({ status:0, stdout:emit({ ...value, [key]:null }) }));
+    }
+    for (const stdout of [emit({ ...value, raw:'secret' }), emit(value).repeat(2), emit(value).replace('PASS', 'SKIP'),
+      emit(value).replace('"version":1', '"version":0,"version":1')]) assert.throws(() => parse({ status:0, stdout }));
+    assert.throws(() => parse({ status:1, stdout:emit(value) }));
+  }
 });

@@ -11,7 +11,7 @@ import { exportGitSnapshot } from './git-snapshot.mjs';
 import { isolatedEnvironment } from './isolated-environment.mjs';
 import { runWithinDeadline } from './deadline-sync.mjs';
 import { verifyGoTests, verifyProviderClients } from './probe-go.mjs';
-import { parsePermissionsProof, parseDecisionProof } from './permissions-proof.mjs';
+import { parsePermissionsProof, parseDecisionProof, parseEffectProof, parseGlobalPermissionProof } from './permissions-proof.mjs';
 import { parseWorkspaceOwnerProof } from './workspaces-proof.mjs';
 import { prepareRecallSources, recallCases } from './kernel-recall-proof.mjs';
 import { runMemoryServiceProof } from './memory-service.mjs';
@@ -53,13 +53,22 @@ async function probe(scenario, home, identity, kernelRoot, authRoot) {
     step = 'decisões concorrentes no host';
     const result = await tests({
       'internal/harnesspermissions': ['TestServicePermissionsHostCandidateIntegration', 'TestPermissionsDecisionLedgerCandidate',
-        'TestPermissionsDecisionReplayRejectsCorruptResult', 'TestDecisionReceiptAfterRestart'],
+        'TestPermissionsDecisionReplayRejectsCorruptResult', 'TestDecisionReceiptAfterRestart',
+        'TestLiteralPolicy', 'TestLiteralEffectIntegration', 'TestEffectSettlementFailure', 'TestLostPermissionProcess', 'TestGlobalPermissionSnapshotReplay',
+        'TestEffectLifecycleTamperRollbackConcurrencyRestart',
+        ...['tampered_receipt', 'accept_rollback', 'concurrent', 'expired_before_claim', 'terminal_cannot_regress_or_replace',
+          'started_cannot_restart'].map(name => 'TestEffectLifecycleTamperRollbackConcurrencyRestart/' + name)],
+      'harness/permissions': ['TestGlobalCandidatePreservesFrozenBoundary', 'TestGlobalCandidateRejectsBrokenAssociations',
+        ...['wrong_module', 'wrong_event_ID', 'wrong_payload', 'payload_from_a_different_permission',
+          'permission_without_link', 'missing_runtime_frame',
+          'missing_linked_frame', 'local_event_without_link'].map(name => 'TestGlobalCandidateRejectsBrokenAssociations/' + name)],
       'harness/ledger': ['TestPermissionDecisionReceipt', 'TestPermissionDecisionReceipt/effects=false',
         'TestPermissionDecisionReceipt/effects=true']
     }, { NH_PERMISSIONS_PROOF: '1' });
     return { observations: { local_snapshot: parsePermissionsProof(result), decision: parseDecisionProof(result),
-      recovered_after_reopen: true, principal_isolation: true },
-      missing: ['authorized_effect_recovery', 'global_snapshot_replay', 'public_r1_client'] };
+      effect: parseEffectProof(result), global_snapshot: parseGlobalPermissionProof(result),
+      lost_callback_after_process_exit: true, recovered_after_reopen: true, principal_isolation: true },
+      missing: ['public_r1_client', 'question_presentation', 'service_case_evidence'] };
   }
   if (scenario === 'SERVICE-0007') {
     step = 'owner Unix e reabertura do ledger';

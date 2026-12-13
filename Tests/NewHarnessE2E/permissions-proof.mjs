@@ -1,7 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 
-// This records a host candidate, not the SERVICE-0006 gate: the approval
-// receipt, effect execution, restart recovery and shared R1 boundary remain absent.
+// The original host fixture is intentionally independent of the ledger and global stream.
 const expected = Object.freeze({
   type: 'permissions-host-candidate', version: 1,
   winner_count: 1, conflict_count: 1, winner_revision: 2,
@@ -16,7 +15,7 @@ const expected = Object.freeze({
 function readFrame({ status, stdout } = {}, marker, testName, pattern) {
   if (status !== 0 || typeof stdout !== 'string' || Buffer.byteLength(stdout) > 65_536) throw new Error('permissions host test did not pass');
   const lines = stdout.split(/\r?\n/);
-  const reports = lines.filter(line => line.includes(marker));
+  const reports = lines.filter(line => line.includes(' ' + marker));
   const passed = lines.filter(line => /^--- PASS: (\w+) \(\d+(?:\.\d+)?s\)$/.exec(line)?.[1] === testName);
   const frame = pattern.exec(reports[0] || '');
   if (reports.length !== 1 || passed.length !== 1 || !frame) throw new Error('missing or ambiguous permissions proof');
@@ -47,5 +46,27 @@ export function parseDecisionProof(result) {
         replay_duplicate: true, replay_same_receipt: true, replay_same_output: true,
         rollback_receipts: 0, rollback_events: 0, effect_intents: 0, callback_calls: 0
       })) throw new Error('invalid private decision proof');
+  return value;
+}
+
+export function parseEffectProof(result) {
+  const value = readFrame(result, 'EFFECT_PROOF', 'TestLiteralEffectIntegration',
+    /^\s+literal_output_test\.go:\d+: EFFECT_PROOF (\{[^\r\n]*\})$/);
+  if (!isDeepStrictEqual(value, {
+    type: 'permissions-literal-effect', version: 1, writes: 1, callback_calls: 0, durable_state: 'succeeded',
+    failed_output: 'uncertain', blocked: 5, recovered_receipt: true, replay_duplicate: true
+  })) throw new Error('invalid effect proof');
+  return value;
+}
+
+export function parseGlobalPermissionProof(result) {
+  const value = readFrame(result, 'GLOBAL_PERMISSIONS_PROOF', 'TestGlobalPermissionSnapshotReplay',
+    /^\s+global_read_test\.go:\d+: GLOBAL_PERMISSIONS_PROOF (\{[^\r\n]*\})$/);
+  if (!isDeepStrictEqual(value, {
+    type: 'permissions-global-read', version: 1, snapshot_pages: 3, snapshot_requests: 3, replay_pages: 5,
+    global_frames_scanned: 5, non_permission_frames: 3, permission_events: 2, events_applied: 2,
+    events_deduplicated: 2, decision_receipts: 2, decision_duplicates: 2, foreign_denials: 3,
+    revoked_denials: 3, callback_calls: 0
+  })) throw new Error('invalid global permissions proof');
   return value;
 }
