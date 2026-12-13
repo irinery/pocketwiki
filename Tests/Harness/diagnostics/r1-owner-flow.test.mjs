@@ -13,13 +13,17 @@ const event={protocol_major:1,event_id:'55555555-5555-4555-8555-555555555555',en
 const json = (body,status=200) => new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json','cache-control':'no-store'}});
 const queryPath='/v1/harness/query/diagnostics.snapshot';
 const normalReport='77777777-7777-4777-8777-777777777777', omittedReport='88888888-8888-4888-8888-888888888888';
+const commandID='99999999-9999-4999-8999-999999999999', receiptID='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const resultRef='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', effectID='cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+const exportPath='/v1/harness/commands', receiptPath='/v1/harness/receipts/'+commandID, resultPath='/v1/harness/results/'+resultRef;
+const closedError=(code,status)=>json({code,message:code,correlation_id:snap,retryable:false},status);
 const report={protocol_major:1,protocol_minor:0,build_ref:'a'.repeat(40),components:[bridge,degraded],correlation_ids:[]};
 function fixture(options={}) {
-  let advanced=false,revoked=false;const watchers=new Set();
+  let advanced=false,revoked=false,exported=false;const watchers=new Set();
   const frame = () => `id: 4\ndata: ${JSON.stringify(options.badEvent ?? event)}\n\n`;
   return async (url,request) => {
     if (request.headers.authorization === `Bearer ${input.other_bearer}` || revoked) {
-      if (url.pathname === queryPath) return json({code:'ERR_FORBIDDEN',message:'ERR_FORBIDDEN',correlation_id:snap,retryable:false},403);
+      if ([queryPath,exportPath,receiptPath,resultPath].includes(url.pathname)) return closedError('ERR_FORBIDDEN',403);
       return new Response(null,{status:403});
     }
     if (url.pathname === queryPath) {
@@ -36,7 +40,26 @@ function fixture(options={}) {
       assert.equal(request.method,'POST');
       assert.equal(request.headers['content-type'],'application/json');
       assert.equal(request.body,JSON.stringify({report_id:omittedReport,sha256:createHash('sha256').update(bytes).digest('hex'),size_bytes:bytes.length}));
-      return new Response(null,{status:204});
+      return json({command_id:commandID,expected_revision:3});
+    }
+    if ([exportPath,receiptPath,resultPath].includes(url.pathname)) {
+      const receipt={command_id:commandID,receipt_id:receiptID,environment_id:environment,revision:6,state:'succeeded',duplicate:false,result_ref:resultRef};
+      const bytes=Buffer.from(JSON.stringify(report),'utf8');
+      const sha256=createHash('sha256').update(bytes).digest('hex');
+      if (url.pathname === exportPath) {
+        const command=JSON.parse(request.body);
+        assert.equal(request.method,'POST');
+        assert.deepEqual(command,{protocol_major:1,command_id:commandID,environment_id:environment,
+          expected_revision:command.expected_revision,operation:'diagnostics.export',input:{report_id:omittedReport,approval_preview_sha256:sha256}});
+        if (command.expected_revision !== 3) return closedError('ERR_CONFLICT',409);
+        const duplicate=exported;
+        exported=true;
+        return json({...receipt,duplicate}, duplicate?200:202);
+      }
+      assert.ok(exported);
+      assert.equal(request.method,'GET');
+      if (url.pathname === receiptPath) return json(receipt);
+      return json({filename:`diagnostics-${effectID}.json`,sha256:options.badExport?'private-data':sha256,size_bytes:bytes.length});
     }
     if (url.pathname.endsWith('/advance')) {advanced=true;for(const c of watchers)c.enqueue(new TextEncoder().encode(frame()));return new Response(null,{status:204});}
     if (url.pathname.endsWith('/revoke')) {revoked=true;return new Response(null,{status:204});}
@@ -66,21 +89,18 @@ test('cursor de outro principal preserva a sessão até a negativa da própria c
     return response;
   });
   const foreign = requests.findIndex(({other,status})=>other && status === 403);
-  const denied = requests.findIndex(({other,status})=>!other && status === 403);
-  assert.ok(foreign > 0 && denied > foreign);
-  const own = requests.slice(foreign+1,denied);
-  assert.equal(own.filter(({status})=>status === 200).length,8);
-  assert.equal(own.filter(({query,status})=>query && status === 200).length,3);
-  assert.equal(own.filter(({approval,status})=>approval && status === 204).length,1);
-  assert.deepEqual(requests.slice(denied),[
-    {other:false,replay:false,query:true,approval:false,status:403},
-    {other:false,replay:false,query:false,approval:false,status:403},
-    {other:false,replay:true,query:false,approval:false,status:403},
-  ]);
+  assert.ok(foreign > 0);
+  assert.equal(requests.filter(({query,status})=>query && status === 200).length,3);
+  assert.equal(requests.filter(({approval,status})=>approval && status === 200).length,1);
+  assert.equal(requests.filter(({status})=>status === 202).length,1);
+  assert.equal(requests.filter(({status})=>status === 409).length,1);
+  assert.equal(requests.filter(({other,status})=>other && status === 403).length,4);
+  assert.equal(requests.filter(({other,status})=>!other && status === 403).length,6);
 });
 test('rejeita JSON ambíguo, evento cruzado e origem remota',async()=>{
   await assert.rejects(runDiagnosticsR1Flow(input,fixture({duplicateJSON:true})));
   await assert.rejects(runDiagnosticsR1Flow(input,fixture({badReport:true})));
+  await assert.rejects(runDiagnosticsR1Flow(input,fixture({badExport:true})));
   await assert.rejects(runDiagnosticsR1Flow(input,fixture({badEvent:{...event,environment_id:'66666666-6666-4666-8666-666666666666'}})));
   await assert.rejects(runDiagnosticsR1Flow({...input,base_url:'http://localhost:1234/'},fixture()));
 });
