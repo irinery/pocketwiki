@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { chmod, lstat, mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { DEFAULT_FIXTURE_SEED as seed } from '../Harness/runtime/fixture-identities.mjs';
 import { assertPinnedDependencies, assertSameIdentity, targetIdentity } from './gate-aggregator.mjs';
 import { readDependencyPins } from './dependency-pins.mjs';
@@ -64,25 +65,51 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
     step = 'compilação e validação do redutor Swift de memória';
     const swift = path.join(home, 'capture-worker');
     const validation = path.join(home, 'capture-checks');
+    const swiftProjection = path.join(home, 'projection-worker');
+    const projectionChecks = path.join(home, 'projection-checks');
+    const projectionSource = 'Sources/PocketWikiMac/Services/Harness/Memory/PrivateMemoryProjection.swift';
     for (const [command, args] of [
       ['swiftc', ['-swift-version', '6', 'Sources/PocketWikiMac/Services/PocketMemoryStore.swift',
         'Tests/Harness/memory/CaptureJournalWorker.swift', '-o', swift]],
       ['swiftc', ['-swift-version', '6', '-parse-as-library', 'Tests/Harness/memory/CaptureJournalWorkerTests.swift', '-o', validation]],
-      [validation, [swift]]
+      [validation, [swift]],
+      ['swiftc', ['-swift-version', '6', '-parse-as-library', projectionSource,
+        'Tests/Harness/memory/PrivateMemoryProjectionTests.swift', '-o', projectionChecks]],
+      [projectionChecks, []],
+      ['swiftc', ['-swift-version', '6', '-parse-as-library', projectionSource,
+        'Tests/Harness/memory/ProjectionUniqueJSON.swift', 'Tests/Harness/memory/ProjectionWorker.swift',
+        '-o', swiftProjection]]
     ]) {
       const result = await runWithinDeadline(command, args, { cwd: wiki, env: buildEnv, maxBuffer: 1024 * 1024 }, deadline);
       if (result.status !== 0) throw new Error();
     }
+    step = 'projeção Swift com o produtor de notas JS';
+    const swiftReplay = await runMemoryProjectionProcessProof({ parent: home, seed, swiftBinary: swiftProjection });
+    if (!isDeepStrictEqual(swiftReplay, projection) || Date.now() >= deadline) throw new Error();
+    step = 'provisionamento da árvore de leitura';
+    const published = process.env.PK_RECALL_IMMUTABLE_PARENT;
+    const expected = [...requiredRecallTests, 'TestImmutableProjectRecallRejectsReaderOwnedDirectory'];
+    const provision = {};
+    if (published !== undefined) {
+      if (process.platform !== 'darwin' || !path.isAbsolute(published) || await realpath(published) !== published ||
+          process.geteuid() === 0) throw new Error();
+      provision.PK_RECALL_IMMUTABLE_ROOT_A = path.join(published, 'a');
+      provision.PK_RECALL_IMMUTABLE_ROOT_B = path.join(published, 'b');
+      provision.PK_RECALL_IMMUTABLE_OWNER_UID = '0';
+      provision.PK_RECALL_IMMUTABLE_READER_GID = String(process.getegid());
+      expected.push('TestImmutableProjectRecallCrossUID');
+    }
     step = 'leitura por descritor, gravação e replay com reinício do Kernel';
-    await tests({ 'internal/harnessmemory': requiredRecallTests,
+    await tests({ 'internal/harnessmemory': expected,
       prompt: ['TestHistoricalMemoryScopeAndLimits', 'TestHistoricalMemoryLifetime'],
       model: ['TestHistoricalDeliveryAuthorization',
         ...['requires_opt_in_and_fixed_model', 'base_url', 'token', 'model', 'http_identity', 'question',
           'system_policy', 'provider', 'profile', 'model_override', 'bridge_project', 'pointer_and_cancellation',
           'one_attempt_no_gateway_retry'].map(part => 'TestHistoricalDeliveryAuthorization/' + part),
         'TestHistoricalMemoryWire', 'TestHistoricalMemoryWire/openai', 'TestHistoricalMemoryWire/middlewareauth'] },
-      { PK_WIKI_DIR: wiki, PK_CAPTURE_SWIFT: swift }, ['-tags', 'nhmemory']);
-    return { observations: { checks, additional, projection,
+      { PK_WIKI_DIR: wiki, PK_CAPTURE_SWIFT: swift, ...provision }, ['-tags', 'nhmemory']);
+    return { observations: { checks, additional, projection, swift_replay: swiftReplay,
+      immutable_cross_uid: published !== undefined,
       historical_delivery: { separate_user_data: true, question_bound: true, system_unchanged: true, redirects_denied: true,
         single_use: true, destination_bound: true, expires_after_handoff: true, middleware_requires_strict_output: true },
       guarded_projection: { pages: 2, boundary: 2, applied: 1, final_notes: 3, revoked_read_denied: true, separate_principals: true },
@@ -148,7 +175,7 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
   const observations = await observeDiagnostics({ home, binary, identity, runHost: env =>
     tests({ 'harness/diagnostics': ['TestManagedBridgeProductionBootstrap'],
       'internal/harnessauth': ['TestHealthHostWithPrivateMiddleware', 'TestHealthHostWithPrivateMiddleware/R1Client',
-      'TestHealthHostWithPrivateMiddleware/VersionNegotiation', 'TestDiagnosticsR1Server', 'TestDiagnosticsExportRecoversLostACK'],
+      'TestHealthHostWithPrivateMiddleware/VersionNegotiation', 'TestDiagnosticsR1Server', 'TestDiagnosticsPicker', 'TestDiagnosticsExportRecoversLostACK'],
       'internal/harnessdiagnostics':['TestSnapshotQueryPrivateHTTP',
         ...['closed_input', 'closed_input/run_denied', 'closed_input/null_run', 'closed_input/duplicate',
           'closed_http', 'chunked_limit', 'saved_preview', 'body_timeout', 'revoked_during_request']
@@ -164,6 +191,7 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
   return { observations: { ...observations, unsupported_logs_excluded:true, requested_logs_marked_truncated:true, binary_sha256: localDigest, guarded_export: true, recovered_export_after_restart: true, byte_limit: true,
       bridge_bootstrap: { authorized_status: 200, rejected_status: 401, unsafe_environment_denied: true },
       negotiation: { incompatible_status:426, legacy_before:200, legacy_after:200, ledger_unchanged:true },
+      client_preview: { separate_approval_credential: true, exact_bytes: true, report_count: 2, export_count: 1, revoked_approval_denied: true },
       snapshot_query: { private_http: true, saved_preview: true, unauthorized_run: 403, null_run: 400, revoked_during_request: true },
       r1_stream: { authenticated_sse:true, watcher_before_mutation:true, replay_deduplicated:true, revoked_stream_closed:true },
       r1_client: { pages: 2, boundary: 2, scanned: 4, applied: 1, foreign_cursor_denied: true, revoked: true } },

@@ -266,9 +266,24 @@ jobs:
               --retain-workdir --report-dir "$reports/$id" || failed=1
           done
           partial=$(mktemp -d "$TMPDIR/nh-e2-XXXXXXXX")
-          for id in 0013 0016; do
-            node Tests/NewHarnessE2E/service-probes.mjs --report-dir "$partial/$id" --only-service "SERVICE-$id" || failed=1
-          done
+          published=$(sh script/provision_immutable_recall_ci.sh)
+          if PK_RECALL_IMMUTABLE_PARENT="$published" node Tests/NewHarnessE2E/service-probes.mjs \
+            --report-dir "$partial/0013" --only-service SERVICE-0013; then
+            jq -ce 'select(.status=="partial" and .gate_passed==false and .observations.immutable_cross_uid==true
+                 and .observations.swift_replay==.observations.projection)
+                 | {scenario,immutable_cross_uid:.observations.immutable_cross_uid,swift_replay:.observations.swift_replay.applied}' \
+              "$partial/0013/service-0013.partial.json" || failed=1
+          else
+            failed=1
+          fi
+          if node Tests/NewHarnessE2E/service-probes.mjs --report-dir "$partial/0016" --only-service SERVICE-0016; then
+            jq -ce 'select(.status=="partial" and .gate_passed==false and .observations.client_preview.exact_bytes==true
+                 and .observations.client_preview.revoked_approval_denied==true)
+                 | {scenario,exact_bytes:.observations.client_preview.exact_bytes,export_count:.observations.client_preview.export_count}' \
+              "$partial/0016/service-0016.partial.json" || failed=1
+          else
+            failed=1
+          fi
           exit "$failed"
       - name: Verify artifacts and identities on the producing runner
         env:

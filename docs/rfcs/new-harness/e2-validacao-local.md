@@ -374,3 +374,23 @@ Em 0016, a validação do bridge exige 200 com autorização sintética válida 
 Em 0016, `POST /v1/harness/query/diagnostics.snapshot` foi ligado somente no listener privado do teste. A opção `include_logs=true` mantém o relatório congelado sem texto livre e registra `truncated=true`. A prova compara o arquivo com a prévia autorizada e exige que uma projeção incompleta continue sendo rejeitada. O adapter não coleta logs. Enquanto faltar autorização de run, um UUID em `run_id` retorna 403 e um valor nulo retorna 400, sem consulta de ambiente como fallback.
 
 Antes de encerrar cada job, `auditE2Group` confere os arquivos no próprio runner. O grupo de UI exige os quatro pares de legado e runtime para web e macOS. O grupo de serviços exige contrato, runtime e as quatro integrações com verificadores de artefatos. A auditoria recusa revisão divergente, evidências parciais e pares duplicados ou ausentes. Seu resumo contém `gate_passed: false` mesmo quando todas as verificações locais do grupo passam. Só o agregador cumulativo pode aprovar a etapa.
+
+### Árvore imutável, clientes de notas e aprovação de diagnóstico
+
+A prova privada de 0013 tem dois modos. A execução local testa a recusa de um diretório pertencente ao próprio leitor, mesmo que a associação e as credenciais estejam válidas. Nesse modo `immutable_cross_uid` fica falso. No job de serviços do Actions, `script/provision_immutable_recall_ci.sh` prepara duas árvores sintéticas em um Mac descartável. O script usa privilégios somente nos utilitários do sistema que criam e publicam a árvore. Compilador, Kernel, Node e leitor C executam com o UID do runner. Não provisionar esse diretório na máquina de desenvolvimento.
+
+O host abre um descritor por projeto. O leitor confere o dispositivo APFS local, propriedade efetiva, ausência de ACL estendida, grupo, modos 0550 e 0440 e link único para cada sessão que lê. O teste exige que o leitor não consiga abrir a sessão para escrita e que um descritor do projeto vizinho seja recusado. Repete a consulta nos dois projetos com o mesmo texto de busca e verifica os trechos e hashes. O resultado vale para a árvore publicada. O publicador confiável ainda precisa sincronizar a captura com a publicação, proteger os executáveis e impedir mudanças privilegiadas na árvore e nas montagens.
+
+O probe compila o redutor Swift da aplicação e compara sua reconstrução com a do cliente JS. Cada processo começa com cache vazio, consome duas páginas do produtor de notas e incorpora uma mutação concorrente uma única vez. O descarte do escopo é definitivo. Para executar as negativas do worker separadamente, use um diretório privado novo em `dest`.
+
+```sh
+swiftc -swift-version 6 -parse-as-library \
+  Sources/PocketWikiMac/Services/Harness/Memory/PrivateMemoryProjection.swift \
+  Tests/Harness/memory/ProjectionUniqueJSON.swift \
+  Tests/Harness/memory/ProjectionWorker.swift -o "$dest/projection-worker"
+PK_MEMORY_PROJECTION_SWIFT="$dest/projection-worker" node --test Tests/Harness/memory/swift-projection.test.mjs
+```
+
+Em 0016 o cliente JS compara a consulta autenticada com o estado reconstruído via SSE e paginação. A repetição preserva o ID do relatório. O ID da prévia truncada difere do da prévia completa, mesmo quando o corpo coincide. O cliente entrega ao host de teste apenas o ID, SHA-256 e tamanho. O host fixa os bytes esperados de forma independente, detém uma credencial de aprovação separada e escolhe o destino. A prova verifica arquivo único, modo 0600, conteúdo exato e um único efeito concluído no ledger. Ela recusa alterações, troca de titular, prévia desatualizada e aprovação revogada. A rota de confirmação existe apenas na fixture. Não há aprovação automática no produto nem envio de logs por esse caminho.
+
+As duas execuções continuam parciais. A verificação de cada grupo no Actions conserva os dez pares anteriores e não transforma as observações acima em aprovação da etapa.
