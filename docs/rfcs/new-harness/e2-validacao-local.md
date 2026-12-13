@@ -251,9 +251,15 @@ Para repetir uma integração, acrescente `--only-service SERVICE-0007` ao coman
 | --- | --- | --- |
 | 0003 | MiddlewareAuth em processo separado, LM Studio de loopback, troca de conta, recusas antes de spawn, snapshot e SSE em JS e Swift | CLI de agente autorizado e host instalado |
 | 0006 | Decisão privada, escrita única em pipe, perda do callback em outro processo e replay global com autorização | Cliente R1, apresentação de perguntas e evidência por caso da matriz |
-| 0007 | Owner Unix, ledger SQLite reaberto, CAS, duas leases lógicas, quatro páginas e replay após mutação | Raiz física, binding e reconciliação de worktrees Git |
+| 0007 | Owner Unix, ledger reaberto, três diretórios vinculados a descritores e duas leases lógicas, paginação e replay | Proteção durante I/O, binding e reconciliação de worktrees Git |
 | 0013 | Captura com perda de confirmação, journal interrompido, CAS, replay e leitura por descritor sob grants de thread e projeto | Autoridade de captura, proteção da árvore em produção, recuperação e aprovação de exportação |
 | 0016 | Host privado, falha isolada da ponte, prévia e bytes aprovados, truncamento, revogação e replay | Exportação de logs negociada e cliente público |
+
+### Provas do agente Linux e da raiz física
+
+Para conferir o CLI sintético no mesmo SHA do Kernel, use `node Tests/NewHarnessE2E/agent-ci-proof.mjs ID_DA_EXECUCAO` com o `gh` autenticado no GitHub. A verificação exige uma execução manual concluída com sucesso de `runtime-e1.yml`, o job Linux da mesma tentativa, a etapa de isolamento e os dois testes. O resumo inclui o digest do ELF compilado pelo job. A conta A deve concluir a chamada em voo após a seleção de B e o prompt seguinte deve usar B. Conta estrangeira, provider inválido, binding adulterado e versão fora da lista impedem o lançamento. A divergência no retorno de `--version` bloqueia o app-server. Essa evidência suplementar do driver com atestação sintética permanece separada da prova local com JS e Swift. A lista de versões de produção continua vazia.
+
+Em 0007, o host provisiona os três diretórios em uma única transação e retém os descritores originais. Na prova por socket Unix, trocar o diretório antes da preparação ou durante a espera pelo commit impede uma nova lease. A troca após o commit suprime a publicação. A reabertura sem os descritores não permite repetir o registro nem a preparação. A reabertura com o conjunto original preserva os receipts. A comparação de componentes e inodes só vale nos instantes verificados. Operações Git ainda exigem proteção contra alterações concorrentes durante o uso dos arquivos.
 
 ### Escopo das provas de decisão e memória
 
@@ -264,3 +270,6 @@ Em `effect`, o host consome uma aprovação junto com a intenção e a outbox. O
 Em `global_snapshot`, três páginas congeladas atravessam duas decisões. O replay percorre cinco frames, ignora três do runtime, aplica os dois de permissões e descarta a repetição dos dois. O host revalida a autoridade até a entrega síncrona. A primeira página verifica todo o histórico da thread em lotes de até 100. Cada leitura de eventos verifica os vínculos da janela percorrida. Essas provas usam portas internas do Kernel. O cliente R1 e a exibição integral de perguntas seguem pendentes.
 
 Em 0013, `kernel_project_read` exige a passagem de cada subteste de `TestInheritedProjectRecall` com a tag `nhmemory` e detector de corridas. O Kernel resolve a associação no SQLite e mantém os dois grants até a entrega síncrona. O worker Node confere o dispositivo e o inode do FD 3 e usa o leitor C do mesmo commit. Só os cinco arquivos necessários são materializados a partir do Git. A árvore sintética fica sob controle do teste. A integração ainda precisa de uma autoridade que proteja a árvore de leitura em produção. O callback mantém o escritor do runtime ocupado durante a leitura e a entrega, com prazo máximo de cinco segundos. O limite privado de resposta é de 128 KiB.
+
+
+A observação `bound_descriptor` de 0013 exige a execução adicional de `TestDescriptorBoundProjectRecall`. O Kernel retém um descritor somente leitura e seleciona o worker configurado no provisionamento. A prova troca dois projetos autorizados, recusa o callback legado e revoga e refaz a associação ao mesmo projeto enquanto o worker prepara o resultado. A mudança de geração impede a entrega antiga. Também são obrigatórios os testes de instalação parcial, de descritor sem permissão de leitura e do limite de bytes com `io.Copy`. A produção ainda precisa garantir a origem da árvore e impedir escritas e trocas de montagem durante a leitura.

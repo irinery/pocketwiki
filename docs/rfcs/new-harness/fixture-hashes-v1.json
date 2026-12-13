@@ -143,6 +143,8 @@
       "Tests/NewHarnessE2E/workspaces-proof.test.mjs",
       "Tests/NewHarnessE2E/probe-go.mjs",
       "Tests/NewHarnessE2E/probe-go.test.mjs",
+      "Tests/NewHarnessE2E/agent-ci-proof.mjs",
+      "Tests/NewHarnessE2E/agent-ci-proof.test.mjs",
       "Tests/NewHarnessE2E/service-probes.mjs"
     ]
   }

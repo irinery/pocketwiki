@@ -2,7 +2,12 @@ import { isDeepStrictEqual } from 'node:util';
 
 const observation = Object.freeze({
   type: 'workspaces-owner-ledger',
-  version: 1,
+  version: 2,
+  physical_roots: 3,
+  missing_handles_denied: true,
+  replacement_denied: true,
+  commit_swap_denied: true,
+  publication_swap_denied: true,
   registration_count: 3,
   settings_revision: 1,
   settings_ledger_revision: 4,
@@ -17,8 +22,8 @@ const observation = Object.freeze({
   overlap_denied: true
 });
 
-// These values describe the scoped Unix owner proof. The candidate prepares
-// logical leases only, so this observation cannot satisfy SERVICE-0007.
+// These values describe the scoped Unix owner proof. The physical checks
+// cover project leases. Git worktrees have separate safety requirements.
 export function validateWorkspaceOwnerObservation(value) {
   if (!isDeepStrictEqual(value, observation)) throw new Error('invalid workspace owner observation');
   return value;

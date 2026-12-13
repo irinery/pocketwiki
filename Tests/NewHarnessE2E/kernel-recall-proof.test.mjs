@@ -5,7 +5,7 @@ import { mkdtemp, readFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { prepareRecallSources, recallCases } from './kernel-recall-proof.mjs';
+import { prepareRecallSources, requiredRecallTests } from './kernel-recall-proof.mjs';
 import { verifyGoTests } from './probe-go.mjs';
 
 test('exports only pinned recall inputs into a fresh directory', async () => {
@@ -24,8 +24,7 @@ test('exports only pinned recall inputs into a fresh directory', async () => {
 
 test('a successful parent without any one of the required guard cases is insufficient', () => {
   const pkg = 'internal/harnessmemory';
-  const parent = 'TestInheritedProjectRecall';
-  const tests = [parent, ...recallCases.map(name => parent + '/' + name)];
+  const tests = requiredRecallTests;
   const results = list => ({ status: 0, stdout: [...list, undefined].map(Test =>
     JSON.stringify({ Action: 'pass', Package: 'github.com/irinery/pocketkernel/' + pkg, Test })).join('\n') });
   verifyGoTests(results(tests), { [pkg]: tests });

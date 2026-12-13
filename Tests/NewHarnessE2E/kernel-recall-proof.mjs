@@ -18,6 +18,18 @@ export const recallCases = Object.freeze([
   'canceled_after_read', 'canceled_before_publish', 'deadline_after_read', 'oversized_private_response', 'expired_credential'
 ]);
 
+export const descriptorCases = Object.freeze([
+  'retains_owned_descriptor', 'rejects_swap_between_authorized_projects', 'opt_in_blocks_legacy_callback',
+  'rejects_revoked_project_grant', 'revalidates_generation_after_worker_reply'
+]);
+
+export const requiredRecallTests = Object.freeze([
+  'TestInheritedProjectRecall', ...recallCases.map(part => 'TestInheritedProjectRecall/' + part),
+  'TestDescriptorBoundProjectRecall', ...descriptorCases.map(part => 'TestDescriptorBoundProjectRecall/' + part),
+  'TestDescriptorRecallPartialInstallDisablesCallback', 'TestBoundedRecallFrameRejectsOversizedCopy',
+  'TestProjectRecallRejectsNonReadingDescriptor'
+]);
+
 export async function prepareRecallSources(repository, sha, destination, deadline) {
   if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error('invalid recall source revision');
   await mkdir(destination, { mode: 0o700 });

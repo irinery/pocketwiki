@@ -13,7 +13,7 @@ import { runWithinDeadline } from './deadline-sync.mjs';
 import { verifyGoTests, verifyProviderClients } from './probe-go.mjs';
 import { parsePermissionsProof, parseDecisionProof, parseEffectProof, parseGlobalPermissionProof } from './permissions-proof.mjs';
 import { parseWorkspaceOwnerProof } from './workspaces-proof.mjs';
-import { prepareRecallSources, recallCases } from './kernel-recall-proof.mjs';
+import { prepareRecallSources, recallCases, descriptorCases, requiredRecallTests } from './kernel-recall-proof.mjs';
 import { runMemoryServiceProof } from './memory-service.mjs';
 import { observeDiagnostics } from './diagnostics-probe.mjs';
 
@@ -43,10 +43,9 @@ async function probe(scenario, home, identity, kernelRoot, authRoot) {
     const { checks, additional, missing } = await runMemoryServiceProof({ workDir: path.join(home, 'memory'), deadline, seed });
     step = 'autorização e associação do Kernel com leitura por descritor';
     const wiki = await prepareRecallSources(root, identity.pocketwiki_sha, path.join(home, 'wiki'), deadline);
-    const name = 'TestInheritedProjectRecall';
-    await tests({ 'internal/harnessmemory': [name, ...recallCases.map(part => name + '/' + part)] },
+    await tests({ 'internal/harnessmemory': requiredRecallTests },
       { PK_WIKI_DIR: wiki }, ['-tags', 'nhmemory']);
-    return { observations: { checks, additional, kernel_project_read: recallCases },
+    return { observations: { checks, additional, kernel_project_read: recallCases, bound_descriptor: descriptorCases },
       missing: missing.map(item => item === 'kernel_authorization_and_association' ? 'production_binding_and_capture_authority' : item) };
   }
   if (scenario === 'SERVICE-0006') {
@@ -71,10 +70,13 @@ async function probe(scenario, home, identity, kernelRoot, authRoot) {
       missing: ['public_r1_client', 'question_presentation', 'service_case_evidence'] };
   }
   if (scenario === 'SERVICE-0007') {
-    step = 'owner Unix e reabertura do ledger';
-    const result = await tests({ 'harness/datastore': ['TestWorkspaceServiceOwnerProof'] }, { NH_WORKSPACES_PROOF: '1' });
+    step = 'diretórios autorizados, owner Unix e reabertura do ledger';
+    const result = await tests({
+      'harness/datastore': ['TestWorkspaceServiceOwnerProof'],
+      'harness/workspaces': ['TestPhysicalRootCandidate']
+    }, { NH_WORKSPACES_PROOF: '1' });
     return { observations: parseWorkspaceOwnerProof(result),
-      missing: ['physical_root_authority', 'provider_binding', 'git_worktree_recovery', 'public_r1_client'] };
+      missing: ['filesystem_exclusion_during_io', 'provider_binding', 'git_worktree_recovery', 'public_r1_client'] };
   }
   step = 'build offline do MiddlewareAuth';
   const auth = await exportGitSnapshot(authRoot, identity.middlewareauth_sha, path.join(home, 'auth'), deadline);
