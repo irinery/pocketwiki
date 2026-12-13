@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { DEFAULT_FIXTURE_SEED as seed } from '../Harness/runtime/fixture-identities.mjs';
 import { assertPinnedDependencies, assertSameIdentity, targetIdentity } from './gate-aggregator.mjs';
-import { readDependencyPins } from './dependency-pins.mjs';
+import { readDependencyPins, darwinBridgeSHA256 as binaryDigest } from './dependency-pins.mjs';
 import { exportGitSnapshot } from './git-snapshot.mjs';
 import { isolatedEnvironment } from './isolated-environment.mjs';
 import { runWithinDeadline } from './deadline-sync.mjs';
@@ -27,7 +27,6 @@ export function requireHostedMac() {
       Object.entries(hostedEnv).some(([key, value]) => process.env[key] !== value)) throw new Error();
 }
 
-const binaryDigest = '2984245aefc3da494f3e6951a051bf60df4158b5d7ea0c7ebe81234ad5359ada';
 let step = 'argumentos';
 
 // The runner serializes scenarios. Only static step labels can leave this module.
@@ -240,7 +239,7 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
       negotiation: { incompatible_status:426, legacy_before:200, legacy_after:200, ledger_unchanged:true },
       client_preview: { independent_approval: true, exact_bytes: true, report_count: 2, export_count: 1, revoked_approval_denied: true },
       export_command: { accepted: 202, duplicate: 200, receipt_and_result: true, effects: 1, rejected_revision: 409, foreign_denied: true, revoked_denied: true },
-      snapshot_query: { private_http: true, saved_preview: true, unauthorized_run: 403, null_run: 400, revoked_during_request: true },
+      snapshot_query: { private_http: true, saved_preview: true, unauthorized_run: 403, client_cache_preserved: true, environment_after_denial: 200, null_run: 400, revoked_during_request: true },
       r1_stream: { authenticated_sse:true, watcher_before_mutation:true, replay_deduplicated:true, revoked_stream_closed:true },
       v1_isolation: { max_bytes:1024, oversized_body:true, filtered_event:true, child_output_private:true,
         saved_reports:2, truncated_on_request:true, exact_file:true, effects:1 },

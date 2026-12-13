@@ -70,7 +70,7 @@ export function validateDiagnosticsObservations(observations, pins) {
         independent_approval: true, exact_bytes: true, report_count: 2, export_count: 1, revoked_approval_denied: true,
       },
       export_command: { accepted: 202, duplicate: 200, receipt_and_result: true, effects: 1, rejected_revision: 409, foreign_denied: true, revoked_denied: true },
-      snapshot_query: { private_http: true, saved_preview: true, unauthorized_run: 403, null_run: 400, revoked_during_request: true },
+      snapshot_query: { private_http: true, saved_preview: true, unauthorized_run: 403, client_cache_preserved: true, environment_after_denial: 200, null_run: 400, revoked_during_request: true },
       r1_stream: { authenticated_sse: true, watcher_before_mutation: true, replay_deduplicated: true, revoked_stream_closed: true },
       v1_isolation: { max_bytes:1024, oversized_body:true, filtered_event:true, child_output_private:true,
         saved_reports:2, truncated_on_request:true, exact_file:true, effects:1 },

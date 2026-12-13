@@ -8,9 +8,10 @@ import { aggregateReports } from './gate-aggregator.mjs';
 const runner = fileURLToPath(new URL('./runner.mjs', import.meta.url));
 const existingDirectory = fileURLToPath(new URL('.', import.meta.url));
 
-function contract({ stage = 'E2', surface = 'service', retain = true, id = 'CONTRACT-00' } = {}) {
+function contract({ stage = 'E2', surface = 'service', retain = true, id = 'CONTRACT-00', evidence = false } = {}) {
   const args = [runner, '--stage', stage, '--surface', surface, '--report-dir', existingDirectory,
     '--only-service', id];
+  if (evidence) args.push('--evidence-only');
   if (retain) args.push('--retain-workdir');
   return spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 5000 });
 }
@@ -45,4 +46,13 @@ test('shard isolado não autoriza o gate cumulativo E2', () => {
     cases: [{ id: 'CONTRACT-00', surface: 'service', status: 'passed', artifact_paths: ['e2-contract-00/junit.xml'] }]
   };
   assert.throws(() => aggregateReports('E2', [report], matrix), /missing required scenario\/surface pairs/);
+});
+
+test('evidência de diagnóstico exige seleção isolada E2 com retenção', () => {
+  const run = options => contract({id:'SERVICE-0016', evidence:true, ...options});
+  assert.match(run({}).stderr, /--retain-workdir exige um --report-dir novo/);
+  for (const bad of [{stage:'E1'}, {surface:'web'}, {retain:false}]) {
+    assert.match(run(bad).stderr, /--only-service exige E2/);
+  }
+  assert.match(run({id:'SERVICE-0013'}).stderr, /--evidence-only exige --only-service SERVICE-0016/);
 });

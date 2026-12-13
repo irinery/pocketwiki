@@ -158,9 +158,9 @@ export class DiagnosticsR1Transport {
     try {
       const response = await this.#request('/v1/harness/query/diagnostics.snapshot', combined, 'application/json', JSON.stringify(input));
       const {status} = response;
-      // An environment denial invalidates the session even if its error
-      // envelope is malformed. A run denial does not establish revocation.
-      if (runId === undefined && (status === 401 || status === 403)) this.#revoked();
+      // Authentication failures invalidate the credential even on a run query.
+      // Only a scope-specific 403 can leave the environment session intact.
+      if (status === 401 || (status === 403 && runId === undefined)) this.#revoked();
       if (!isPrivateJSON(response)) { void response.body?.cancel().catch(() => {}); invalid(); }
       if (status === 200) {
         // This owner has no run authorization source. A run request must

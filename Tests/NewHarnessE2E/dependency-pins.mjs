@@ -2,6 +2,9 @@ import { lstat, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
+// Built from the pinned MiddlewareAuth revision for the hosted arm64 Mac.
+export const darwinBridgeSHA256 = '2984245aefc3da494f3e6951a051bf60df4158b5d7ea0c7ebe81234ad5359ada';
+
 const registry = 'docs/rfcs/new-harness';
 const sha = /^[a-f0-9]{40}$/;
 

@@ -3,18 +3,20 @@ import { runProvidersService } from './providers-service.mjs';
 import { runWorkspacesService } from './workspaces-service.mjs';
 import { runPermissionsService } from './permissions-service.mjs';
 import { runComposerService } from './composer-service.mjs';
-import { randomBytes } from 'node:crypto';
+import { diagnosticsArtifact, validateDiagnosticsArtifact } from './diagnostics-evidence.mjs';
+import { currentProbeStep, probe, requireHostedMac } from './service-probes.mjs';
+import { createHash, randomBytes } from 'node:crypto';
 import { validateReplayProof, replayProofSHA256 } from './replay-proof.mjs';
 import { isolatedEnvironment } from './isolated-environment.mjs';
 import { DEFAULT_FIXTURE_SEED } from '../Harness/runtime/fixture-identities.mjs';
 import { superviseMacHost } from './MacOSHost/supervisor.mjs';
 import { exportGitSnapshot } from './git-snapshot.mjs';
 import { existsSync } from 'node:fs';
-import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { runWithinDeadline, requireProcessListing } from './deadline-sync.mjs';
-import { targetIdentity, assertSameIdentity, assertUIHostIdentity } from './gate-aggregator.mjs';
+import { targetIdentity, assertSameIdentity, assertUIHostIdentity, readVerifiedServiceProof } from './gate-aggregator.mjs';
 import { readDependencyPins } from './dependency-pins.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,7 +34,7 @@ const artifactDir = path.join(reportDir, shardName);
 let exitCode = 0;
 let tempHome;
 
-try {
+async function runSelection() {
   if (args.retainWorkdir) {
     // Reserve a fresh directory without invalidating anyone else's reports.
     await mkdir(reportDir, { mode: 0o700 }).catch((error) => {
@@ -55,6 +57,13 @@ try {
   const selected = selectedPairs(stageNumber, surface, matrix)
     .filter(({ scenario }) => !args.onlyService || scenario.id === args.onlyService);
   if (!selected.length) throw configError('nenhum cenário selecionado');
+  if (args.evidenceOnly) {
+    if (selected.length !== 1 || selected[0].scenario.id !== 'SERVICE-0016') throw configError('seleção de diagnóstico inválida');
+    return runDiagnosticsEvidence({kernelRoot, middlewareRoot, identity, targetSHA});
+  }
+  if (selected.some(({scenario}) => scenario.id === 'SERVICE-0016')) {
+    throw configError('SERVICE-0016 aguarda decisão de contrato na #85. A evidência isolada não autoriza o gate.');
+  }
   const unsupported = selected.filter(({ scenario }) => !['CONTRACT-00', 'LEGACY-00', 'SERVICE-0002', 'UI-0002', 'SERVICE-0003', 'SERVICE-0005', 'SERVICE-0006', 'SERVICE-0007', 'SERVICE-0013'].includes(scenario.id));
   if (unsupported.length) throw configError('faltam dependências/handlers dos cenários: ' + unsupported.map(({ scenario }) => scenario.id).join(', '));
 
@@ -113,6 +122,57 @@ try {
   await writeFile(reportPath, JSON.stringify(report, null, 2) + '\n');
   console.log('NH-TEST report: ' + reportPath);
   for (const result of cases) console.log(result.id + '/' + result.surface + ': ' + result.status);
+}
+
+// Separate evidence collection from the release path. No CaseResult, JUnit
+// or passed row may be synthesized from a partial v1 diagnostics export.
+async function runDiagnosticsEvidence({kernelRoot, middlewareRoot, identity, targetSHA}) {
+  try {
+    requireHostedMac();
+    if (process.env.PK_DIAGNOSTICS_IMMUTABLE !== '1') throw new Error();
+  } catch {
+    throw configError('SERVICE-0016 exige macOS hospedado com bridge imutável');
+  }
+  const nonce = randomBytes(16).toString('hex');
+  tempHome = await mkdtemp(path.join(os.tmpdir(), 'nh-diag-'));
+  const start = Date.now();
+  const deadline = start + 180000;
+  let phase;
+  try {
+    const {observations} = await probe('SERVICE-0016', await realpath(tempHome), identity, kernelRoot, middlewareRoot, deadline);
+    phase = 'identidade final';
+    assertSameIdentity(identity, await targetIdentity(root, kernelRoot, middlewareRoot, targetSHA, stage));
+    phase = 'evidência de diagnóstico';
+    const elapsed = Date.now() - start;
+    const bytes = diagnosticsArtifact(identity, nonce, elapsed, observations);
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    const file = path.join(await realpath(reportDir), 'service-0016.partial.json');
+    await writeFile(file, bytes, {flag:'wx',mode:0o600});
+    const verified = await readVerifiedServiceProof(file, {requirePrivate:true});
+    const summary = validateDiagnosticsArtifact(verified, {identity, nonce, sha256});
+    const {case_proofs, observations:obs} = JSON.parse(verified);
+    if (Date.now() > deadline) throw new Error();
+    console.log(JSON.stringify(summary));
+    // Emit only the closed, sanitized fields from the bytes just verified.
+    console.log(JSON.stringify({
+      scenario:summary.scenario, case_proofs:Object.keys(case_proofs),
+      snapshot_query:obs.snapshot_query, v1_isolation:obs.v1_isolation,
+      r1_inventory:obs.r1_inventory, export_command:obs.export_command,
+      exact_bytes:obs.client_preview.exact_bytes, export_count:obs.client_preview.export_count,
+      pin_mismatch_denied:obs.bridge_bootstrap.pin_mismatch_denied,
+      child_exit_no_tcp:obs.bridge_bootstrap.child_exit_no_tcp,
+      immutable_executable:obs.bridge_bootstrap.immutable_executable,
+      expiry_checked:obs.export_expiry_boundary_checked
+    }));
+    console.log('SERVICE-0016 parcial em ' + elapsed + ' ms, sem aprovação de gate');
+  } catch {
+    console.error('SERVICE-0016 falhou na etapa de ' + (phase ?? currentProbeStep()));
+    exitCode = 1;
+  }
+}
+
+try {
+  await runSelection();
 } catch (error) {
   exitCode = error.exitCode || 2;
   process.stderr.write('NH-TEST configuration failure: ' + error.message + '\n');
@@ -128,10 +188,11 @@ function parseArgs(values) {
     if (values[i] === '--stage') parsed.stage = values[++i];
     else if (values[i] === '--surface') parsed.surface = values[++i];
     else if (values[i] === '--only-service') {
-      if (parsed.onlyService || !['CONTRACT-00', 'SERVICE-0002', 'SERVICE-0003', 'SERVICE-0005', 'SERVICE-0006', 'SERVICE-0007', 'SERVICE-0013'].includes(values[++i])) throw configError('serviço isolado indisponível');
+      if (parsed.onlyService || !['CONTRACT-00', 'SERVICE-0002', 'SERVICE-0003', 'SERVICE-0005', 'SERVICE-0006', 'SERVICE-0007', 'SERVICE-0013', 'SERVICE-0016'].includes(values[++i])) throw configError('serviço isolado indisponível');
       parsed.onlyService = values[i];
     }
     else if (values[i] === '--report-dir') parsed.reportDir = values[++i];
+    else if (values[i] === '--evidence-only' && !parsed.evidenceOnly) parsed.evidenceOnly = true;
     else if (values[i] === '--retain-workdir') parsed.retainWorkdir = true;
     else throw configError('argumento desconhecido: ' + values[i]);
   }
@@ -139,6 +200,9 @@ function parseArgs(values) {
   if (!['service', 'web', 'macos', 'all'].includes(parsed.surface)) throw configError('use --surface service|web|macos|all');
   if (parsed.onlyService && (parsed.stage !== 'E2' || parsed.surface !== 'service' || !parsed.retainWorkdir)) {
     throw configError('--only-service exige E2, superfície service e --retain-workdir');
+  }
+  if (parsed.evidenceOnly && parsed.onlyService !== 'SERVICE-0016') {
+    throw configError('--evidence-only exige --only-service SERVICE-0016');
   }
   if (!parsed.reportDir) throw configError('--report-dir é obrigatório');
   parsed.reportDir = path.resolve(parsed.reportDir);

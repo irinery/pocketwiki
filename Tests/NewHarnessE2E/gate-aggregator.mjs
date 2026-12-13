@@ -273,11 +273,11 @@ function isSafeRelativePath(value) {
 
 // Read the exact checked object, including an extra byte to detect growth.
 // The containing report directory must remain private throughout verification.
-export async function readVerifiedServiceProof(file) {
+export async function readVerifiedServiceProof(file, {requirePrivate = false} = {}) {
   const invalid = () => new Error('invalid service artifact file');
   const limit = 32_768;
   const valid = info => info.isFile() && info.uid === BigInt(process.geteuid()) && info.nlink === 1n &&
-    info.size >= 0n && info.size <= BigInt(limit);
+    (!requirePrivate || (info.mode & 0o7777n) === 0o600n) && info.size >= 0n && info.size <= BigInt(limit);
   const same = (a, b) => a.dev === b.dev && a.ino === b.ino && a.mode === b.mode && a.uid === b.uid &&
     a.gid === b.gid && a.nlink === b.nlink && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs;
   let handle;

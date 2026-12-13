@@ -31,7 +31,7 @@ function fixture({ kernelSHA, binarySHA256, immutableExecutable } = pins) {
     negotiation: { incompatible_status: 426, legacy_before: 200, legacy_after: 200, ledger_unchanged: true },
     client_preview: { independent_approval: true, exact_bytes: true, report_count: 2, export_count: 1, revoked_approval_denied: true },
     export_command: { accepted: 202, duplicate: 200, receipt_and_result: true, effects: 1, rejected_revision: 409, foreign_denied: true, revoked_denied: true },
-    snapshot_query: { private_http: true, saved_preview: true, unauthorized_run: 403, null_run: 400, revoked_during_request: true },
+    snapshot_query: { private_http: true, saved_preview: true, unauthorized_run: 403, client_cache_preserved: true, environment_after_denial: 200, null_run: 400, revoked_during_request: true },
     r1_stream: { authenticated_sse: true, watcher_before_mutation: true, replay_deduplicated: true, revoked_stream_closed: true },
     v1_isolation: { max_bytes:1024, oversized_body:true, filtered_event:true, child_output_private:true,
       saved_reports:2, truncated_on_request:true, exact_file:true, effects:1 },
@@ -116,4 +116,75 @@ test('recusa promoção, dados extras, formas incompletas e propriedades não JS
     null, {}, {kernelSHA, binarySHA256}, {...pins, kernelSHA:kernelSHA.toUpperCase()},
     {...pins, binarySHA256:'a'.repeat(63)}, {...pins, immutableExecutable:'true'}, {...pins, extra:canary},
   ]) assert.throws(() => validateDiagnosticsObservations(fixture(), options), rejection);
+});
+
+test('evidência candidata de diagnóstico vincula identidade, casos, nonce e bytes', async () => {
+  const { diagnosticsArtifact, validateDiagnosticsArtifact } = await import('./diagnostics-evidence.mjs');
+  const { canonicalJSON } = await import('./replay-proof.mjs');
+  const identity = {
+    pocketwiki_sha: 'a'.repeat(40), pocketkernel_sha: kernelSHA, middlewareauth_sha: 'c'.repeat(40),
+    schema_sha256: 'd'.repeat(64), fixture_sha256: 'e'.repeat(64), matrix_sha256: 'f'.repeat(64),
+  };
+  const nonce = '1'.repeat(32);
+  const bytes = diagnosticsArtifact(identity, nonce, 61000, fixture());
+  const digest = data => createHash('sha256').update(data).digest('hex');
+  const verify = (data, overrides = {}) => validateDiagnosticsArtifact(data, {
+    identity, nonce, sha256: digest(data), ...overrides,
+  });
+  assert.deepEqual(verify(bytes), {
+    scenario: 'SERVICE-0016', status: 'partial', gate_passed: false,
+    cross_uid: true, report_sha256: digest(bytes),
+  });
+  const value = JSON.parse(bytes);
+  assert.deepEqual(Object.keys(value).sort(), [
+    'auth_mode', 'case_proofs', 'elapsed_ms', 'gate_passed', 'identity', 'nonce',
+    'observations', 'scenario', 'seed', 'status', 'version',
+  ].sort());
+  assert.deepEqual(Object.keys(value.case_proofs).sort(), ['01-01', '01-02', '01-03', '01-04', '01-05']);
+  assert.equal(value.version, 3);
+  assert.equal(value.status, 'partial');
+  assert.equal(value.gate_passed, false);
+  assert.throws(() => verify(bytes, { nonce: '2'.repeat(32) }));
+  assert.throws(() => verify(bytes, { sha256: '0'.repeat(64) }));
+  for (const key of Object.keys(identity)) {
+    assert.throws(() => verify(bytes, { identity: { ...identity, [key]: '0'.repeat(identity[key].length) } }));
+  }
+  for (const edit of [
+    v => { v.gate_passed = true; },
+    v => { v.status = 'passed'; },
+    v => { v.auth_mode = 'fixture'; },
+    v => { v.elapsed_ms = 180001; },
+    v => { delete v.case_proofs['01-05']; },
+    v => { v.case_proofs['01-01'] = ['fabricated']; },
+    v => { v.observations.bridge_bootstrap.immutable_executable = false; },
+    v => { v.observations.r1_client.applied = 2; },
+    v => { v.private_data = 'sentinela'; },
+    v => { v.observations.r1_client.extra = 'sentinela'; },
+  ]) {
+    const changed = structuredClone(value);
+    edit(changed);
+    assert.throws(() => verify(Buffer.from(canonicalJSON(changed) + '\n')));
+  }
+  const duplicate = Buffer.from('{"version":3,' + bytes.toString().slice(1));
+  assert.throws(() => verify(duplicate));
+  assert.throws(() => diagnosticsArtifact(identity, nonce, 61000, fixture({ ...pins, immutableExecutable: false })));
+});
+
+test('agregador não aprova evidência parcial de diagnóstico como caso passado', async () => {
+  const { diagnosticsArtifact } = await import('./diagnostics-evidence.mjs');
+  const { aggregateReports } = await import('./gate-aggregator.mjs');
+  const identity = {
+    pocketwiki_sha: 'a'.repeat(40), pocketkernel_sha: kernelSHA, middlewareauth_sha: 'c'.repeat(40),
+    schema_sha256: 'd'.repeat(64), fixture_sha256: 'e'.repeat(64), matrix_sha256: 'f'.repeat(64),
+  };
+  const nonce = '1'.repeat(32);
+  const bytes = diagnosticsArtifact(identity, nonce, 61000, fixture());
+  const matrix = { cases: [{ id: 'SERVICE-0016', stage: 2, kind: 'service-integration', surfaces: ['service'] }] };
+  const report = { ...identity, version: '0.2.0', stage: 'E2', seed: 20261102,
+    auth_mode: 'host_local', exit_code: 0, cases: [{ id: 'SERVICE-0016', surface: 'service',
+      status: 'passed', artifact_paths: ['diagnostics.json'], diagnostics_nonce: nonce,
+      diagnostics_proof_path: 'diagnostics.json', diagnostics_proof_sha256: createHash('sha256').update(bytes).digest('hex') }] };
+  assert.throws(() => aggregateReports('E2', [report], matrix), /service evidence verifier unavailable/);
+  report.cases[0].status = 'partial';
+  assert.throws(() => aggregateReports('E2', [report], matrix), /case is not passed/);
 });

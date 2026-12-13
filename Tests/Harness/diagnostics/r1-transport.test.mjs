@@ -207,7 +207,7 @@ test('descarta a sessão de ambiente em 403 quebrado ou 401 sem JSON', async () 
     await assert.rejects(transport.querySnapshot(queryRequest), safeQueryError);
     assert.equal(revoked,1);
     await assert.rejects(transport.querySnapshot({...queryRequest,runId:queryReport.report_id}), safeQueryError);
-    assert.equal(revoked,1);
+    assert.equal(revoked,status === 401 ? 2 : 1);
   }
 });
 

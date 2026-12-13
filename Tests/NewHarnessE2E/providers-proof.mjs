@@ -1,3 +1,4 @@
+import { darwinBridgeSHA256 } from './dependency-pins.mjs';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
@@ -14,7 +15,7 @@ const cases = {
   '01-05':['js', 'swift', 'revocation']
 };
 const expected = {
-  clients:['js','swift'], binary_sha256:'2984245aefc3da494f3e6951a051bf60df4158b5d7ea0c7ebe81234ad5359ada',
+  clients:['js','swift'], binary_sha256:darwinBridgeSHA256,
   restart:{ owner_restarted:true, lost_ack:true, duplicates:2, receipts:1, bindings:1, provider_events:2,
     replay_adapter_calls:0, same_result:true, old_bearer_denied:true, foreign_result_denied:true },
   http_failures:[503,409,422], account_switch:true, rejected_before_spawn:true, darwin_sealed_exec_denied:true,

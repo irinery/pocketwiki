@@ -131,7 +131,13 @@ export async function runDiagnosticsR1Flow(input, fetchImpl = fetch, inventory =
       }
       return;
     }
-    const query = includeLogs => transport.querySnapshot({includeLogs,maxBytes:1024,signal:controller.signal});
+    const query = (includeLogs, runId) => transport.querySnapshot({includeLogs,maxBytes:1024,runId,signal:controller.signal});
+    const runId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+    const runDenied = await query(false, runId).then(() => false, error =>
+      error instanceof Error && error.message === 'diagnostics request rejected' &&
+      error.status === 403 && error.code === 'ERR_FORBIDDEN' &&
+      Object.keys(error).length === 2 && error.cause === undefined);
+    if (!runDenied || !equal(projection.read(scope), reconstructed) || !equal(freshClient.read(scope), final)) fail();
     const normal = await query(false);
     const omitted = await query(true);
     const retried = await query(true);

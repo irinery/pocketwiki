@@ -30,6 +30,11 @@ function fixture(options={}) {
       const query=JSON.parse(request.body);
       assert.equal(request.method,'POST');
       assert.equal(request.headers['content-type'],'application/json');
+      if (Object.hasOwn(query, 'run_id')) {
+        assert.deepEqual(query,{environment_id:environment,include_logs:false,max_bytes:1024,
+          run_id:'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'});
+        return options.runResponse ? options.runResponse() : closedError('ERR_FORBIDDEN',403);
+      }
       assert.deepEqual(query,{environment_id:environment,include_logs:query.include_logs,max_bytes:1024});
       const result={report_id:query.include_logs?omittedReport:normalReport,report,truncated:query.include_logs};
       if (options.badReport && query.include_logs) result.report={...report,components:[bridge,ready]};
@@ -74,7 +79,7 @@ function fixture(options={}) {
     return json({module:'diagnostics',data:{snapshot_id:snap,revision:current?3:1,as_of_seq:current?4:2,components:[cursor ? (current?degraded:ready) : bridge],...(cursor?{}:{next_cursor:advanced?'new':'old'})}});
   };
 }
-test('cursor de outro principal preserva a sessão até a negativa da própria credencial',async()=>{
+test('negativas de cursor estrangeiro e run preservam a sessão até revogação',async()=>{
   const fetchFixture = fixture();
   const requests = [];
   await runDiagnosticsR1Flow(input,async (url,request)=>{
@@ -83,6 +88,7 @@ test('cursor de outro principal preserva a sessão até a negativa da própria c
       other:request.headers.authorization === `Bearer ${input.other_bearer}`,
       replay:url.pathname.includes('/streams/'),
       query:url.pathname === queryPath,
+      run:url.pathname === queryPath && Object.hasOwn(JSON.parse(request.body), 'run_id'),
       approval:url.pathname === '/__fixture/diagnostics/approve',
       status:response.status,
     });
@@ -90,12 +96,30 @@ test('cursor de outro principal preserva a sessão até a negativa da própria c
   });
   const foreign = requests.findIndex(({other,status})=>other && status === 403);
   assert.ok(foreign > 0);
+  assert.deepEqual(requests.filter(({query})=>query).map(({run,status})=>[run,status]),
+    [[true,403],[false,200],[false,200],[false,200],[false,403]]);
   assert.equal(requests.filter(({query,status})=>query && status === 200).length,3);
   assert.equal(requests.filter(({approval,status})=>approval && status === 200).length,1);
   assert.equal(requests.filter(({status})=>status === 202).length,1);
   assert.equal(requests.filter(({status})=>status === 409).length,1);
   assert.equal(requests.filter(({other,status})=>other && status === 403).length,4);
-  assert.equal(requests.filter(({other,status})=>!other && status === 403).length,6);
+  assert.equal(requests.filter(({other,status})=>!other && status === 403).length,7);
+});
+test('exige negativa tipada de run e rejeita relatório de ambiente como fallback',async()=>{
+  for (const runResponse of [
+    () => json({report_id:normalReport,report,truncated:false}),
+    () => closedError('ERR_FORBIDDEN',401),
+    () => closedError('ERR_SCOPE',403),
+    () => json({code:'ERR_FORBIDDEN',message:'ERR_FORBIDDEN',correlation_id:snap,retryable:false,logs:['synthetic-canary']},403),
+  ]) {
+    const fetchFixture = fixture({runResponse});
+    let queries = 0;
+    await assert.rejects(runDiagnosticsR1Flow(input,async (url,request)=>{
+      if (url.pathname === queryPath) queries++;
+      return fetchFixture(url,request);
+    }), {message:'diagnostics fixture rejected'});
+    assert.equal(queries,1);
+  }
 });
 test('rejeita JSON ambíguo, evento cruzado e origem remota',async()=>{
   await assert.rejects(runDiagnosticsR1Flow(input,fixture({duplicateJSON:true})));
