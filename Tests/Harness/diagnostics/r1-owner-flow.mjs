@@ -35,7 +35,7 @@ async function exportJSON(response, status) {
   } finally { reader.releaseLock(); }
 }
 
-export async function runDiagnosticsR1Flow(input, fetchImpl = fetch) {
+export async function runDiagnosticsR1Flow(input, fetchImpl = fetch, inventory = false) {
   const fields = ['base_url','bearer','other_bearer','environment_id','principal_id','other_principal_id'];
   if (!input || Object.getPrototypeOf(input) !== Object.prototype || Object.keys(input).length !== fields.length || fields.some(k => !Object.hasOwn(input,k)) ||
       ![input.environment_id,input.principal_id,input.other_principal_id].every(x => typeof x === 'string' && UUID.test(x)) ||
@@ -67,40 +67,70 @@ export async function runDiagnosticsR1Flow(input, fetchImpl = fetch) {
     if (!validateAgainst('harnessError', error).valid || error.code !== code || error.message !== code) fail();
   };
   const denied = async promise => { try { await promise; } catch (error) { if (error.status === 403) return; } fail(); };
+  const pageSize = inventory ? 100 : 1;
+  const boundary = inventory ? 101 : 2;
+  const snapshotRevision = inventory ? 2 : 1;
+  const updatedSeq = boundary + 2;
+  const options = { pageSize, signal:controller.signal };
+  const bridge = {component_id:'bridge',state:'unavailable',code:'AUTH_INVALID'};
+  const extra = inventory ? Array.from({ length:99 }, (_, index) => ({
+    component_id:'component-d1a60000-0000-4000-8000-' + (index + 1).toString(16).padStart(12, '0'),
+    state:'ready', code:'OK',
+  })) : [];
+  const initial = [bridge, ...extra, {component_id:'runtime',state:'ready',code:'OK'}];
+  const expected = [bridge, ...extra, {component_id:'runtime',state:'degraded',code:'DEGRADED'}];
   let stream, replay;
   try {
-    const first = await transport.snapshot({pageSize:1,signal:controller.signal});
-    if (first.data?.revision !== 1 || first.data?.as_of_seq !== 2 || !first.data?.next_cursor || first.data.components?.length !== 1) fail();
+    const first = await transport.snapshot(options);
+    if (first.data?.revision !== snapshotRevision || first.data?.as_of_seq !== boundary || !first.data?.next_cursor ||
+        !equal(first.data.components, initial.slice(0, pageSize))) fail();
     projection.begin(first,scope);
     if (!equal(projection.read(scope),{revision:0,seq:0,components:[]})) fail();
-    await denied(foreign.snapshot({cursor:first.data.next_cursor,pageSize:1,signal:controller.signal}));
+    await denied(foreign.snapshot({...options,cursor:first.data.next_cursor}));
     // Resolve headers before the fixture advances: this is the watcher barrier.
-    stream = await transport.openStream({afterSeq:2,signal:controller.signal});
+    stream = await transport.openStream({afterSeq:boundary,signal:controller.signal});
     await post('/__fixture/diagnostics/advance');
     const event = await stream.next();
-    if (event?.seq !== 4) fail();
+    if (event?.seq !== updatedSeq) fail();
     await stream.close(); stream = undefined;
     projection.applyStreamEvent(first.data.as_of_seq,event,scope);
     if (!equal(projection.read(scope),{revision:0,seq:0,components:[]})) fail();
-    const second = await transport.snapshot({cursor:first.data.next_cursor,pageSize:1,signal:controller.signal});
-    if (second.data?.next_cursor !== undefined || second.data?.components?.length !== 1) fail();
+    const second = await transport.snapshot({...options,cursor:first.data.next_cursor});
+    if (second.data?.next_cursor !== undefined || !equal(second.data?.components, initial.slice(pageSize))) fail();
     projection.append(second,first.data.next_cursor,scope);
     const reconstructed = projection.read(scope);
-    const expected = [{component_id:'bridge',state:'unavailable',code:'AUTH_INVALID'}, {component_id:'runtime',state:'degraded',code:'DEGRADED'}];
-    if (reconstructed.revision !== 1 || reconstructed.seq !== 4 || !equal(reconstructed.components,expected)) fail();
-    replay = await transport.openStream({afterSeq:2,signal:controller.signal});
+    if (reconstructed.revision !== snapshotRevision || reconstructed.seq !== updatedSeq || !equal(reconstructed.components,expected)) fail();
+    replay = await transport.openStream({afterSeq:boundary,signal:controller.signal});
     const repeated = await replay.next();
     await replay.close(); replay = undefined;
     if (!equal(repeated,event)) fail();
     projection.applyStreamEvent(first.data.as_of_seq,repeated,scope);
     if (!equal(projection.read(scope),reconstructed)) fail();
-    const fresh = await transport.snapshot({pageSize:1,signal:controller.signal});
-    if (fresh.data?.revision !== 3 || fresh.data?.as_of_seq !== 4 || !fresh.data?.next_cursor) fail();
+    const fresh = await transport.snapshot(options);
+    if (fresh.data?.revision !== snapshotRevision + 2 || fresh.data?.as_of_seq !== updatedSeq || !fresh.data?.next_cursor ||
+        fresh.data.components.length !== pageSize) fail();
     freshClient = new DiagnosticsR1Projection(scope); freshClient.begin(fresh,scope);
-    const freshSecond = await transport.snapshot({cursor:fresh.data.next_cursor,pageSize:1,signal:controller.signal});
+    const freshSecond = await transport.snapshot({...options,cursor:fresh.data.next_cursor});
+    if (freshSecond.data?.next_cursor !== undefined || freshSecond.data?.components?.length !== 1) fail();
     freshClient.append(freshSecond,fresh.data.next_cursor,scope);
     const final = freshClient.read(scope);
-    if (final.revision !== 3 || final.seq !== 4 || !equal(final.components,reconstructed.components)) fail();
+    if (final.revision !== snapshotRevision + 2 || final.seq !== updatedSeq || !equal(final.components,reconstructed.components)) fail();
+    if (inventory) {
+      const query = () => transport.querySnapshot({includeLogs:false,maxBytes:256 * 1024,signal:controller.signal});
+      const report = await query();
+      if (!report.truncated || !equal(report.report.components, expected.slice(0, 100))) fail();
+      await post('/__fixture/diagnostics/revoke');
+      await denied(query());
+      await denied(transport.snapshot(options));
+      await denied(transport.openStream({afterSeq:updatedSeq,signal:controller.signal}));
+      for (const client of [projection, freshClient]) {
+        try { client.read(scope); } catch (error) {
+          if (error.message === 'diagnostics session discarded') continue;
+        }
+        fail();
+      }
+      return;
+    }
     const query = includeLogs => transport.querySnapshot({includeLogs,maxBytes:1024,signal:controller.signal});
     const normal = await query(false);
     const omitted = await query(true);
@@ -164,10 +194,12 @@ export async function runDiagnosticsR1Flow(input, fetchImpl = fetch) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
+    const inventory = process.argv[2] === '--inventory';
+    if (process.argv.length !== (inventory ? 3 : 2)) fail();
     const chunks = []; let size = 0;
     for await (const chunk of process.stdin) { size += chunk.length; if (size > 4096) fail(); chunks.push(chunk); }
     const input = parseDiagnosticsJSON(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)));
-    await runDiagnosticsR1Flow(input);
-    process.stdout.write('DIAGNOSTICS_R1_OK\n');
+    await runDiagnosticsR1Flow(input, fetch, inventory);
+    process.stdout.write(inventory ? 'DIAGNOSTICS_R1_INVENTORY_OK\n' : 'DIAGNOSTICS_R1_OK\n');
   } catch { process.exitCode = 1; }
 }

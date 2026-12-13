@@ -18,7 +18,8 @@ function verifyDirectory() {
 }
 
 async function run() {
-  if (process.argv.length !== 2) throw new Error();
+  const projection101 = process.argv.length === 3 && process.argv[2] === '--projection-101';
+  if (!projection101 && process.argv.length !== 2) throw new Error();
   verifyDirectory();
   const chunks = []; let size = 0;
   for await (const chunk of process.stdin) {
@@ -44,8 +45,8 @@ async function run() {
       if (!exact(request,['grant','operation','cursor']) || typeof request.cursor !== 'string') throw new Error();
       result = await service.snapshot(identity, {namespace, cursor:request.cursor});
     } else {
-      if (!exact(request,['grant','operation','page_size']) || request.page_size !== 1) throw new Error();
-      result = await service.snapshot(identity, {namespace, page_size:1});
+      if (!exact(request,['grant','operation','page_size']) || request.page_size !== (projection101 ? 50 : 1)) throw new Error();
+      result = await service.snapshot(identity, {namespace, page_size:request.page_size});
     }
   } else if (request.operation === 'eventsSince') {
     if (!exact(request,['grant','operation','after_seq']) || !Number.isSafeInteger(request.after_seq) || request.after_seq < 0) throw new Error();

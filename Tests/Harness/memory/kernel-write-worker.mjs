@@ -7,6 +7,7 @@ import { fstatSync, lstatSync } from 'node:fs';
 import { MemoryHarnessService } from '../../../src/harness/memory/service.mjs';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const inputLimit = 128 * 1024;
 function exact(object, fields) {
   if (object === null || typeof object !== 'object' || Object.getPrototypeOf(object) !== Object.prototype ||
       Object.keys(object).length !== fields.length || !fields.every(key => Object.hasOwn(object, key))) throw new Error();
@@ -17,19 +18,12 @@ function verifyDirectory() {
   if (!held.isDirectory() || !root.isDirectory() || root.dev !== held.dev || root.ino !== held.ino ||
       root.uid !== BigInt(process.geteuid()) || (root.mode & 0o077n) !== 0n) throw new Error();
 }
-async function run() {
+async function run(frame, projectionBatch = false) {
   verifyDirectory();
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of process.stdin) {
-    size += chunk.length;
-    if (size > 128 * 1024) throw new Error();
-    chunks.push(chunk);
-  }
-  const request = parseUnique(new TextDecoder('utf-8', { fatal:true }).decode(Buffer.concat(chunks)));
+  const request = parseUnique(new TextDecoder('utf-8', { fatal:true }).decode(frame));
   const { grant, operation } = request;
   const legacy = operation === 'memory.map_legacy';
-  if (!legacy && operation !== 'memory.note.put') throw new Error();
+  if ((projectionBatch && legacy) || (!legacy && operation !== 'memory.note.put')) throw new Error();
   exact(request, legacy ? ['operation','grant','session_id'] : ['operation','grant','content','expected_revision']);
   exact(grant, ['principal_id','environment_id','thread_id','project_id']);
   if (!Object.values(grant).every(s => typeof s === 'string' && uuid.test(s)) ||
@@ -61,10 +55,40 @@ async function run() {
   }
 }
 
-try {
-  const result = await run();
+async function reply(frame, projectionBatch) {
+  const result = await run(frame, projectionBatch);
   verifyDirectory();
-  process.stdout.write(result + '\n');
+  await new Promise((resolve, reject) => process.stdout.write(result + '\n', error => error ? reject(error) : resolve()));
+}
+
+async function serve(projectionBatch) {
+  let chunks = [], size = 0;
+  for await (const chunk of process.stdin) {
+    let start = 0;
+    while (start < chunk.length) {
+      const end = projectionBatch ? chunk.indexOf(10, start) : -1;
+      const stop = end < 0 ? chunk.length : end;
+      size += stop - start;
+      if (size > inputLimit) throw new Error();
+      chunks.push(chunk.subarray(start, stop));
+      if (end < 0) break;
+      // The host sends a single frame per guarded operation and awaits its
+      // receipt before releasing the guard or sending another frame.
+      await reply(Buffer.concat(chunks, size), true);
+      chunks = [];
+      size = 0;
+      start = end + 1;
+    }
+  }
+  if (!projectionBatch) await reply(Buffer.concat(chunks, size), false);
+  else if (size !== 0) throw new Error();
+}
+
+process.stdout.on('error', () => {});
+try {
+  const projectionBatch = process.argv.length === 3 && process.argv[2] === '--projection-batch';
+  if (!projectionBatch && process.argv.length !== 2) throw new Error();
+  await serve(projectionBatch);
 } catch {
   process.exitCode = 1;
 }
