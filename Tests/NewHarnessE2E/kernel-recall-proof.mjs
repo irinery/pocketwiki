@@ -8,6 +8,7 @@ const sources = [
   'script/provision_immutable_recall_ci.sh',
   'Tests/Harness/memory/capture-materializer.mjs',
   'Tests/Harness/memory/owner-capture.mjs',
+  'Tests/Harness/memory/owner-export.mjs',
   'Tests/Harness/memory/OwnerCaptureWorker.swift',
   'Sources/PocketWikiMac/Services/Harness/Memory/PocketMemoryHarnessService.swift',
   'Tests/Harness/memory/CaptureJournalWorker.swift',

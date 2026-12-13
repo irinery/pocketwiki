@@ -20,7 +20,7 @@ test('exports only pinned recall inputs into a fresh directory', async () => {
     'CaptureJournalWorker.swift', 'CaptureJournalWorkerTests.swift', 'OwnerCaptureWorker.swift',
     'PrivateMemoryProjectionTests.swift', 'ProjectionUniqueJSON.swift',
     'ProjectionWorker.swift', 'capture-materializer.mjs', 'kernel-notes-worker.mjs',
-    'kernel-recall-worker.mjs', 'kernel-write-worker.mjs', 'owner-capture.mjs', 'private-json.mjs', 'projection-worker.mjs'
+    'kernel-recall-worker.mjs', 'kernel-write-worker.mjs', 'owner-capture.mjs', 'owner-export.mjs', 'private-json.mjs', 'projection-worker.mjs'
   ]);
   const { stages } = JSON.parse(await readFile(path.join(root, 'docs/rfcs/new-harness/fixture-hashes-v1.json')));
   // The contract has a separate digest in the gate identity.

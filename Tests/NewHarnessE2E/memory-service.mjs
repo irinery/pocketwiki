@@ -170,7 +170,8 @@ async function executeProof(workDir, deadline, seed) {
   assert.ok(!(await readdir(folder)).includes('.capture-intent.json'));
 
   await result('a', 'captureScoped', batch('a', 'postgres fixture-secondary', secondary, 'secondary-01'));
-  await result('b', 'captureScoped', batch('b', 'postgres migration fixture-b'));
+  const privateMarker = '/example/private/fixture.txt';
+  await result('b', 'captureScoped', batch('b', 'postgres migration fixture-b ' + privateMarker));
   await result('otherEnvironment', 'captureScoped', batch('otherEnvironment', 'postgres migration fixture-other-environment'));
   const ranked = (await recall('a', 'postgres migration')).result;
   assert.deepEqual(ranked, (await recall('a', 'postgres migration')).result);
@@ -282,11 +283,13 @@ async function executeProof(workDir, deadline, seed) {
   assert.equal(await readFile(journalPath, 'utf8'), journal);
   assert.deepEqual(await readdir(path.join(interruptedFolder, 'captures')), []);
 
-  const privateMarker = '/example/private/fixture.txt';
-  await result('b', 'notePut', note('b', `example path ${privateMarker}`));
-  const exported = await result('b', 'exportNamespace', { namespace:ns('b'), include_personal_note:true });
+  await result('b', 'notePut', note('b', 'synthetic-personal-note'));
+  const exported = await result('b', 'exportNamespace', { namespace:ns('b'), include_personal_note:false });
   assert.equal(exported.sha256, hash(exported.content));
   assert.ok(!exported.content.includes(privateMarker));
+  assert.ok(exported.content.includes('[redacted path]'));
+  assert.ok(!exported.content.includes('synthetic-personal-note'));
+  assert.ok(!Object.hasOwn(JSON.parse(exported.content), 'note'));
   const destination = path.join(workDir, 'portable-memory');
   await mkdir(destination, { mode:0o700 });
   const imported = await invoke(destination, reader, env, seed, deadline, {
@@ -294,7 +297,7 @@ async function executeProof(workDir, deadline, seed) {
   });
   assert.deepEqual(imported.result, { imported_count:1 });
   const roundtrip = await invoke(destination, reader, env, seed, deadline, {
-    actor:'b', method:'exportNamespace', input:{ namespace:ns('b'), include_personal_note:true }
+    actor:'b', method:'exportNamespace', input:{ namespace:ns('b'), include_personal_note:false }
   });
   assert.equal(roundtrip.code, undefined);
   assert.equal(roundtrip.result.sha256, hash(roundtrip.result.content));
