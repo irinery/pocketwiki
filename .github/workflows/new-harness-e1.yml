@@ -94,16 +94,21 @@ jobs:
           test "$(git -C "$POCKETKERNEL_NH00_ROOT" rev-parse HEAD)" = "${{ steps.revisions.outputs.pocketkernel }}"
           test "$(git -C "$MIDDLEWAREAUTH_NHTEST_ROOT" rev-parse HEAD)" = "${{ steps.revisions.outputs.middlewareauth }}"
 
+      # R1 verifies a pristine Git checkout. npm ci replaces tracked Darwin
+      # binaries on Linux. Run the Node-only rig before that platform install.
+      - name: Verify harness rig on the pinned checkout
+        run: |
+          git diff --quiet HEAD --
+          npm run test:new-harness-rig
+
       - name: Install Node dependencies
         run: npm ci --include=dev
 
       - name: Run PocketWiki regression
         run: npm test
 
-      - name: Run Node harness contracts and rig
-        run: |
-          node --test src/harness/contracts/validate.test.mjs src/harness/local-host.test.mjs
-          npm run test:new-harness-rig
+      - name: Run Node harness contracts
+        run: node --test src/harness/contracts/validate.test.mjs src/harness/local-host.test.mjs
 
       - name: Run Kernel tests
         working-directory: .build/dependencies/pocketkernel
