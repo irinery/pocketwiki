@@ -250,7 +250,13 @@ Para repetir uma integração, acrescente `--only-service SERVICE-0007` ao coman
 | Serviço | O que a prova observa | Pendência principal |
 | --- | --- | --- |
 | 0003 | MiddlewareAuth em processo separado, LM Studio de loopback, troca de conta, recusas antes de spawn, snapshot e SSE em JS e Swift | CLI de agente autorizado e host instalado |
-| 0006 | Decisões concorrentes, revisão e hash, leitura em duas páginas e recusa de handle perdido | Receipt da decisão, efeito autorizado e recuperação |
+| 0006 | Decisão e receipt privados na mesma transação, concorrência, rollback e consulta após reabrir o banco | Efeito autorizado, recuperação de pendência sem callback e replay global |
 | 0007 | Owner Unix, ledger SQLite reaberto, CAS, duas leases lógicas, quatro páginas e replay após mutação | Raiz física, binding e reconciliação de worktrees Git |
-| 0013 | Captura em processo separado com perda de confirmação e reinício, isolamento, journal interrompido, CAS e replay | Grant de leitura do Kernel, recuperação e aprovação de exportação |
+| 0013 | Captura com perda de confirmação, journal interrompido, CAS, replay e leitura por descritor sob grants de thread e projeto | Autoridade de captura, proteção da árvore em produção, recuperação e aprovação de exportação |
 | 0016 | Host privado, falha isolada da ponte, prévia e bytes aprovados, truncamento, revogação e replay | Exportação de logs negociada e cliente público |
+
+### Escopo das provas de decisão e memória
+
+Em 0006, `local_snapshot` mede o fluxo anterior sem receipt. A prova `decision` usa o novo host com o ledger e a escrita no stream global da thread. O teste disputa uma aprovação e uma negação, confirma apenas uma delas, depois exercita uma aprovação e uma negação em solicitações independentes. O total esperado é de três receipts, três eventos de decisão na thread e zero eventos de receipt no ambiente. A consulta após reabrir o banco e a autoridade precisa do comando original e de uma credencial de aprovação vigente. O teste também força falha de gravação do receipt e verifica rollback. Nenhum callback é executado. A paginação da prova local ainda não compartilha a sequência global.
+
+Em 0013, `kernel_project_read` exige a passagem de cada subteste de `TestInheritedProjectRecall` com a tag `nhmemory` e detector de corridas. O Kernel resolve a associação no SQLite e mantém os dois grants até a entrega síncrona. O worker Node confere o dispositivo e o inode do FD 3 e usa o leitor C do mesmo commit. Só os cinco arquivos necessários são materializados a partir do Git. A árvore sintética fica sob controle do teste. A integração ainda precisa de uma autoridade que proteja a árvore de leitura em produção. O callback mantém o escritor do runtime ocupado durante a leitura e a entrega, com prazo máximo de cinco segundos. O limite privado de resposta é de 128 KiB.

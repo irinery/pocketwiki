@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parsePermissionsProof } from './permissions-proof.mjs';
+import { parsePermissionsProof, parseDecisionProof } from './permissions-proof.mjs';
 
 const observation = { approval_receipts:0, callback_calls:0, closed_handle_error:'ERR_NOT_RESUMABLE', conflict_count:1,
   denial_revision:2, denial_status:'denied', effect_intents:0, event_seq:3, events_after_boundary:1,
@@ -31,4 +31,23 @@ test('parser rejects incomplete, ambiguous, malformed and overclaiming proof', (
     { status:0, stdout:'x'.repeat(65_537) }
   ];
   for (const output of outputs) assert.throws(() => parsePermissionsProof(output));
+});
+
+test('private receipts preserve the winner, replay and rollback without exposing decisions in the environment', () => {
+  const value = { type:'permissions-decision-candidate', version:1, decision_receipts:3, thread_decision_events:3,
+    approved_count:2, denied_count:1, ambient_receipt_events:0, winner_count:1, conflict_count:1,
+    cross_thread_error:'ERR_FORBIDDEN', replay_duplicate:true, replay_same_receipt:true, replay_same_output:true,
+    rollback_receipts:0, rollback_events:0, effect_intents:0, callback_calls:0 };
+  const log = item => '    ledger_response_test.go:318: DECISION_PROOF ' + JSON.stringify(item) +
+    '\n--- PASS: TestPermissionsDecisionLedgerCandidate (0.15s)\n';
+  for (const approved_count of [1, 2]) {
+    const expected = { ...value, approved_count, denied_count:3 - approved_count };
+    assert.deepEqual(parseDecisionProof({ status:0, stdout:log(expected) }), expected);
+  }
+  for (const patch of [{ approved_count:0 }, { denied_count:2 }, { ambient_receipt_events:1 },
+    { replay_same_receipt:false }, { rollback_events:1 }, { approval_id:'private' }, { callback_calls:1 }]) {
+    assert.throws(() => parseDecisionProof({ status:0, stdout:log({ ...value, ...patch }) }));
+  }
+  assert.throws(() => parseDecisionProof({ status:0, stdout:log(value) + log(value) }));
+  assert.throws(() => parseDecisionProof({ status:0, stdout:log(value).replace('PASS', 'SKIP') }));
 });

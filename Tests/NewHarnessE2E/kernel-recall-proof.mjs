@@ -1,0 +1,35 @@
+import { execFileSync } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+
+// The cross-process reader needs just these tracked blobs. Never run an
+// ignored helper or give it the rest of the checkout in its working tree.
+const sources = [
+  'Tests/Harness/memory/kernel-recall-worker.mjs',
+  'src/harness/memory/service.mjs',
+  'src/harness/memory/trusted-session-reader.c',
+  'src/harness/memory/trusted-session-reader.mjs',
+  'src/memory/store.mjs'
+];
+
+export const recallCases = Object.freeze([
+  'authorized_descriptor', 'missing_thread_grant', 'missing_project_grant',
+  'wrong_project_association', 'missing_descriptor', 'substituted_descriptor',
+  'canceled_after_read', 'canceled_before_publish', 'deadline_after_read', 'oversized_private_response', 'expired_credential'
+]);
+
+export async function prepareRecallSources(repository, sha, destination, deadline) {
+  if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error('invalid recall source revision');
+  await mkdir(destination, { mode: 0o700 });
+  for (const source of sources) {
+    const timeout = Math.min(5_000, deadline - Date.now());
+    if (!(timeout > 0)) throw new Error('recall snapshot deadline exceeded');
+    const bytes = execFileSync('git', ['cat-file', 'blob', sha + ':' + source], {
+      cwd: repository, timeout, maxBuffer: 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe']
+    });
+    const file = path.join(destination, source);
+    await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+    await writeFile(file, bytes, { flag: 'wx', mode: 0o400 });
+  }
+  return destination;
+}

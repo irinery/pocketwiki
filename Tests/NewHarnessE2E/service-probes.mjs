@@ -11,8 +11,9 @@ import { exportGitSnapshot } from './git-snapshot.mjs';
 import { isolatedEnvironment } from './isolated-environment.mjs';
 import { runWithinDeadline } from './deadline-sync.mjs';
 import { verifyGoTests, verifyProviderClients } from './probe-go.mjs';
-import { parsePermissionsProof } from './permissions-proof.mjs';
+import { parsePermissionsProof, parseDecisionProof } from './permissions-proof.mjs';
 import { parseWorkspaceOwnerProof } from './workspaces-proof.mjs';
+import { prepareRecallSources, recallCases } from './kernel-recall-proof.mjs';
 import { runMemoryServiceProof } from './memory-service.mjs';
 import { observeDiagnostics } from './diagnostics-probe.mjs';
 
@@ -23,11 +24,6 @@ let step = 'argumentos';
 
 async function probe(scenario, home, identity, kernelRoot, authRoot) {
   const deadline = Date.now() + 180_000;
-  if (scenario === 'SERVICE-0013') {
-    step = 'captura, recuperação e replay de memória';
-    const { checks, additional, missing } = await runMemoryServiceProof({ workDir: path.join(home, 'memory'), deadline, seed });
-    return { observations: { checks, additional }, missing };
-  }
   step = 'snapshot do Kernel';
   const kernel = await exportGitSnapshot(kernelRoot, identity.pocketkernel_sha, path.join(home, 'kernel'), deadline);
   const { GOMODCACHE, GOCACHE } = process.env;
@@ -42,12 +38,28 @@ async function probe(scenario, home, identity, kernelRoot, authRoot) {
       '-run', '^(' + names.join('|') + ')$', ...Object.keys(expected).map(pkg => './' + pkg)];
     return verifyGoTests(await go(kernel, args, env), expected);
   }
+  if (scenario === 'SERVICE-0013') {
+    step = 'captura, recuperação e replay de memória';
+    const { checks, additional, missing } = await runMemoryServiceProof({ workDir: path.join(home, 'memory'), deadline, seed });
+    step = 'autorização e associação do Kernel com leitura por descritor';
+    const wiki = await prepareRecallSources(root, identity.pocketwiki_sha, path.join(home, 'wiki'), deadline);
+    const name = 'TestInheritedProjectRecall';
+    await tests({ 'internal/harnessmemory': [name, ...recallCases.map(part => name + '/' + part)] },
+      { PK_WIKI_DIR: wiki }, ['-tags', 'nhmemory']);
+    return { observations: { checks, additional, kernel_project_read: recallCases },
+      missing: missing.map(item => item === 'kernel_authorization_and_association' ? 'production_binding_and_capture_authority' : item) };
+  }
   if (scenario === 'SERVICE-0006') {
     step = 'decisões concorrentes no host';
-    const result = await tests({ 'internal/harnesspermissions': ['TestServicePermissionsHostCandidateIntegration'] },
-      { NH_PERMISSIONS_PROOF: '1' });
-    return { observations: parsePermissionsProof(result),
-      missing: ['decision_receipt', 'authorized_effect_recovery', 'public_r1_client'] };
+    const result = await tests({
+      'internal/harnesspermissions': ['TestServicePermissionsHostCandidateIntegration', 'TestPermissionsDecisionLedgerCandidate',
+        'TestPermissionsDecisionReplayRejectsCorruptResult', 'TestDecisionReceiptAfterRestart'],
+      'harness/ledger': ['TestPermissionDecisionReceipt', 'TestPermissionDecisionReceipt/effects=false',
+        'TestPermissionDecisionReceipt/effects=true']
+    }, { NH_PERMISSIONS_PROOF: '1' });
+    return { observations: { local_snapshot: parsePermissionsProof(result), decision: parseDecisionProof(result),
+      recovered_after_reopen: true, principal_isolation: true },
+      missing: ['authorized_effect_recovery', 'global_snapshot_replay', 'public_r1_client'] };
   }
   if (scenario === 'SERVICE-0007') {
     step = 'owner Unix e reabertura do ledger';
