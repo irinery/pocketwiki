@@ -32,8 +32,10 @@ struct RuntimeHostApp: App {
                     DistributedNotificationCenter.default().post(name: Notification.Name("com.pocketwiki.RuntimeProjectionFrame"), object: nil, userInfo: ["nonce": nonce, "boundary": boundary, "snapshot_id": snapshotID, "seq": seq, "event_id": eventID, "event": event, "before_cursor": beforeCursor, "after_cursor": afterCursor, "before_state": before, "after_state": after])
                 }
             }
+            // Keep even standalone replay runs scoped to this pair of processes.
+            guard let frameNonce = config["frameNonce"], frameNonce.count == 32 else { fatalError("Missing frame nonce") }
             session.onFrame = { seq, cursor, receiptCount in
-                DistributedNotificationCenter.default().post(name: Notification.Name("com.pocketwiki.RuntimeUIFrame"), object: nil, userInfo: ["seq": seq, "cursor": cursor, "receiptCount": receiptCount])
+                DistributedNotificationCenter.default().post(name: Notification.Name("com.pocketwiki.RuntimeUIFrame"), object: nil, userInfo: ["nonce": frameNonce, "seq": seq, "cursor": cursor, "receiptCount": receiptCount])
             }
         }
         _session = StateObject(wrappedValue: session)

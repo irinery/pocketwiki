@@ -432,6 +432,17 @@ jobs:
             test -f "$report" || continue
             jq '{stage, pocketwiki_sha, pocketkernel_sha, middlewareauth_sha, fixture_sha256, cases: [.cases[] | {id,surface,status}]}' "$report"
           done
+          # Emit only known case IDs and numeric XCTest source locations.
+          # Raw assertion messages contain the app's accessibility contents.
+          for dir in "$RUNNER_TEMP"/nh-inherited-e2/{,macos/}e2-macos/ui-0002-macos; do
+            if [ -f "$dir/result.json" ]; then
+              jq -c '[.cases[] | select(.id == "02-01" or .id == "02-02" or .id == "02-03" or .id == "02-04")
+                | {id,passed:(.status=="passed")}]' "$dir/result.json"
+            fi
+            if [ -f "$dir/host.log" ]; then
+              LC_ALL=C grep -Eo '(Legacy00|Runtime)UITests[.]swift:[1-9][0-9]{0,3}(:[0-9]{1,4})?: error:' "$dir/host.log" | sort -u || true
+            fi
+          done
           for reason in 'Timed out while enabling automation mode' 'TEST BUILD FAILED' 'TEST EXECUTE FAILED' 'cannot find type' 'no such module' 'failed to resolve dependencies' 'disk quota exceeded' 'No space left on device'; do
             if grep -riqF --include='*.log' -- "$reason" "$RUNNER_TEMP/nh-inherited-e2" 2>/dev/null; then
               printf 'Failure category: %s\n' "$reason"

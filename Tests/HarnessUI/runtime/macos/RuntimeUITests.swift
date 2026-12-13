@@ -40,7 +40,9 @@ final class RuntimeUITests: XCTestCase {
         let replayed = replay ? expectation(description: "replay 8/9") : nil
         let advanced = replay ? expectation(description: "eventos 10/11/12") : nil
         let observer = DistributedNotificationCenter.default().addObserver(forName: Notification.Name("com.pocketwiki.RuntimeUIFrame"), object: nil, queue: .main) { note in
-            guard let seq = note.userInfo?["seq"] as? Int, let cursor = note.userInfo?["cursor"] as? Int, let count = note.userInfo?["receiptCount"] as? Int else { return }
+            guard replay, let frameNonce = configuration["frameNonce"], frameNonce.count == 32,
+                  note.userInfo?["nonce"] as? String == frameNonce,
+                  let seq = note.userInfo?["seq"] as? Int, let cursor = note.userInfo?["cursor"] as? Int, let count = note.userInfo?["receiptCount"] as? Int else { return }
             frames.append((seq, cursor, count)); if frames.count == 2 { replayed?.fulfill() }; if frames.count == 5 { advanced?.fulfill() }
         }
         defer { DistributedNotificationCenter.default().removeObserver(observer) }
