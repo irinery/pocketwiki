@@ -56,3 +56,26 @@ test('evidência de diagnóstico exige seleção isolada E2 com retenção', () 
   }
   assert.match(run({id:'SERVICE-0013'}).stderr, /--evidence-only exige --only-service SERVICE-0016/);
 });
+
+test('diagnóstico regular exige o mesmo isolamento da coleta parcial', () => {
+  const id = 'SERVICE-0016';
+  assert.match(contract({id}).stderr, /--retain-workdir exige um --report-dir novo/);
+  for (const options of [{stage:'E1'}, {surface:'macos'}, {retain:false}]) {
+    assert.match(contract({id,...options}).stderr, /--only-service exige E2/);
+  }
+});
+
+test('resumo do E2 publica apenas JUnit exato dos casos aprovados', async () => {
+  const { verifiedJUnit } = await import('./e2-review.mjs');
+  const rows = [{key:'SERVICE-0016/service', status:'passed'}];
+  const xml = '<?xml version="1.0" encoding="UTF-8"?>\n' +
+    '<testsuite name="NH-TEST E2/service" tests="1" failures="0" errors="0" skipped="0">\n' +
+    '  <testcase classname="NH-TEST.service" name="SERVICE-0016"></testcase>\n</testsuite>\n';
+  assert.equal(verifiedJUnit(Buffer.from(xml), rows), xml);
+  for (const bad of [xml.replace('skipped="0"', 'skipped="1"'), xml + 'sentinela',
+    xml.replace('</testcase>', '<system-out>sentinela</system-out></testcase>')]) {
+    assert.throws(() => verifiedJUnit(Buffer.from(bad), rows), /unexpected E2 JUnit/);
+  }
+  assert.throws(() => verifiedJUnit(Buffer.from(xml), [{...rows[0],status:'skipped'}]));
+  assert.throws(() => verifiedJUnit(Buffer.from(xml), [{...rows[0],key:'SERVICE-0016/web'}]));
+});

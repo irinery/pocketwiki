@@ -188,3 +188,46 @@ test('agregador não aprova evidência parcial de diagnóstico como caso passado
   report.cases[0].status = 'partial';
   assert.throws(() => aggregateReports('E2', [report], matrix), /case is not passed/);
 });
+
+test('prova SERVICE-0016 aceita somente observações imutáveis do contrato 1.0', async () => {
+  const { diagnosticsArtifact, diagnosticsServiceArtifact, validateDiagnosticsServiceArtifact } = await import('./diagnostics-evidence.mjs');
+  const { canonicalJSON } = await import('./replay-proof.mjs');
+  const identity = {
+    pocketwiki_sha: 'a'.repeat(40), pocketkernel_sha: kernelSHA, middlewareauth_sha: 'c'.repeat(40),
+    schema_sha256: 'd'.repeat(64), fixture_sha256: 'e'.repeat(64), matrix_sha256: 'f'.repeat(64),
+    auth_mode: 'host_local', seed: 20261102,
+  };
+  const nonce = '1'.repeat(32);
+  const bytes = diagnosticsServiceArtifact(identity, nonce, 61000, fixture());
+  const digest = data => createHash('sha256').update(data).digest('hex');
+  const row = { id:'SERVICE-0016', surface:'service', status:'passed', diagnostics_nonce:nonce,
+    diagnostics_proof_path:'diagnostics.json', diagnostics_proof_sha256:digest(bytes) };
+  const verify = (data, rowPatch = {}, reportPatch = {}) => validateDiagnosticsServiceArtifact(data,
+    { ...row, diagnostics_proof_sha256:digest(data), ...rowPatch }, { ...identity, ...reportPatch });
+  assert.equal(verify(bytes), undefined);
+  const value = JSON.parse(bytes);
+  assert.equal(value.version, 1);
+  assert.equal(value.protocol, '1.0');
+  assert.deepEqual(Object.keys(value.cases).sort(), ['01-01', '01-02', '01-03', '01-04', '01-05']);
+  for (const key of Object.keys(identity)) assert.throws(() => verify(bytes, {}, { [key]:null }));
+  for (const patch of [{id:'SERVICE-0013'}, {surface:'web'}, {status:'partial'},
+    {diagnostics_nonce:'2'.repeat(32)}, {diagnostics_proof_sha256:'0'.repeat(64)}]) {
+    assert.throws(() => verify(bytes, patch));
+  }
+  for (const edit of [
+    v => { v.version = 3; }, v => { v.protocol = '1.1'; }, v => { v.status = 'passed'; },
+    v => { v.gate_passed = true; }, v => { v.elapsed_ms = 180001; },
+    v => { delete v.cases['01-03']; }, v => { v.cases['01-04'] = []; },
+    v => { v.observations.bridge_bootstrap.immutable_executable = false; },
+    v => { v.observations.requested_logs_marked_truncated = false; },
+    v => { v.observations.unsupported_logs_excluded = false; },
+    v => { v.observations.r1_client.applied = 2; }, v => { v.extra = 'private'; },
+  ]) {
+    const changed = structuredClone(value);
+    edit(changed);
+    assert.throws(() => verify(Buffer.from(canonicalJSON(changed) + '\n')));
+  }
+  assert.throws(() => verify(Buffer.from('{"version":1,' + bytes.toString().slice(1))));
+  assert.throws(() => verify(diagnosticsArtifact(identity, nonce, 61000, fixture())));
+  assert.throws(() => diagnosticsServiceArtifact(identity, nonce, 61000, fixture({...pins, immutableExecutable:false})));
+});

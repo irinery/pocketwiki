@@ -1,8 +1,8 @@
 # RFC 0016 · proposta de logs estruturados
 
-Em revisão na [#85](https://github.com/irinery/pocketwiki/issues/85). Este experimento vive só em testes. O contrato congelado 1.0 continua rejeitando o campo `logs`. O pedido com `include_logs=true` ainda resulta em omissão explícita e `truncated=true`.
+A decisão da [#85](https://github.com/irinery/pocketwiki/issues/85) aceita para o E2 a omissão de logs com `truncated=true` quando `include_logs=true`. O contrato congelado 1.0 continua rejeitando o campo `logs`. A prova privada 01-03 verifica a omissão, o limite e os bytes exatos da prévia aprovada. A regra de `run_id` segue fechada no host privado.
 
-## Decisão proposta
+## Proposta futura para 1.1
 
 Exigir adesão de ambas as pontas por versão, capability e hash do novo schema antes de usar a extensão. O ensaio usa 1.1 apenas para distinguir os bytes. A ausência de negociação preserva o comportamento 1.0. Mesmo com negociação, a inclusão depende de pedido explícito, com padrão desligado.
 
@@ -16,4 +16,4 @@ Toda alteração de bytes exige nova prévia, novo SHA-256 e aprovação dos byt
 
 `node --test Tests/Harness/diagnostics/structured-log-proposal.test.mjs Tests/NewHarnessE2E/diagnostics-proof.test.mjs`
 
-O probe privado de SERVICE-0016 também projeta em memória o evento confirmado durante a paginação. O ensaio não altera o arquivo aprovado, o receipt, o relatório do probe nem o gate.
+O probe privado de SERVICE-0016 também projeta em memória o evento confirmado durante a paginação. O ensaio 1.1 fica restrito aos testes. O artefato de serviço e o gate do E2 usam a prova 1.0.

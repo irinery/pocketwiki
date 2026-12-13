@@ -181,6 +181,7 @@
       "Tests/NewHarnessE2E/memory-observations.mjs",
       "Tests/NewHarnessE2E/memory-observations.test.mjs",
       "Tests/NewHarnessE2E/diagnostics-evidence.mjs",
+      "Tests/NewHarnessE2E/e2-review.mjs",
       "Tests/NewHarnessE2E/diagnostics-observations.mjs",
       "Tests/NewHarnessE2E/diagnostics-observations.test.mjs",
       "script/provision_immutable_bridge_ci.sh",

@@ -294,9 +294,9 @@ Para repetir uma integração, acrescente `--only-service SERVICE-0013` ao coman
 | --- | --- | --- |
 | 0003 | MiddlewareAuth em processo separado, LM Studio de loopback, troca de conta, recusas antes de spawn, snapshot e SSE em JS e Swift | CLI de agente autorizado e host instalado |
 | 0013 | Captura com perda de confirmação, journal interrompido, CAS, replay e leitura por descritor sob grants de thread e projeto | Autoridade de captura e proteção da árvore em produção, integração final do cliente |
-| 0016 | Host privado, falha isolada da ponte, prévia e bytes aprovados, truncamento, revogação e replay | Exportação de logs negociada e cliente público |
+| 0016 | Host privado, falha isolada da ponte, prévia e bytes aprovados, truncamento, revogação e replay | Na rodada avulsa, ainda faltava a decisão da #85 sobre o recorte de logs no E2 |
 
-O teste de negociação usa um único listener. Confere major e schema em capabilities, recusa a requisição sem credencial com 403, recebe 426 para major incompatível e verifica o legado antes e depois da recusa. A revisão, a sequência e a quantidade de snapshots ficam intactas após as negativas. Em outro processo, a fachada JS recebe um log sintético maior que o orçamento e um evento opcional desconhecido. A prévia e o registro salvo contêm somente os campos permitidos. O stdout precisa conter só o hash do arquivo de saúde aprovado pelo Kernel e o stderr fica vazio. A prova verifica a exclusão dos logs na versão atual. A exportação de logs continua pendente.
+O teste de negociação usa um único listener. Confere major e schema em capabilities, recusa a requisição sem credencial com 403, recebe 426 para major incompatível e verifica o legado antes e depois da recusa. A revisão, a sequência e a quantidade de snapshots ficam intactas após as negativas. Em outro processo, a fachada JS recebe um log sintético maior que o orçamento e um evento opcional desconhecido. A prévia e o registro salvo contêm somente os campos permitidos. O stdout precisa conter só o hash do arquivo de saúde aprovado pelo Kernel e o stderr fica vazio. A prova verifica a exclusão dos logs na versão atual. A exportação negociada de logs fica para uma etapa futura.
 
 Em 0016, `recovered_export_after_restart` exige uma exportação confirmada em SQLite e encerramento do subprocesso antes da entrega do recibo. O processo seguinte reabre o banco, confere o recibo original em duas repetições e verifica que o único arquivo aprovado preserva conteúdo, inode e data de modificação. Aprovações revogadas e de outro principal são recusadas.
 
@@ -427,7 +427,7 @@ A prova parcial de `SERVICE-0016` exige também `TestManagedBridgeChildExitBefor
 
 Use `gh workflow run new-harness-e1.yml -R irinery/pocketwiki --ref codex/e2-consolidacao -f partial_only=true` para executar apenas os dois probes no macOS 26 hospedado. Se múltiplos modos forem solicitados, a prioridade é `provider_only`, `partial_only` e por fim `inherited_e2`. A execução normal dos dois grupos continua exigindo ambos os probes.
 
-No macOS hospedado, o diagnóstico usa `PK_DIAGNOSTICS_IMMUTABLE=1 node Tests/NewHarnessE2E/runner.mjs --stage E2 --surface service --only-service SERVICE-0016 --evidence-only --retain-workdir --report-dir "$partial/0016"`. O relatório versão 3 vincula as observações aos cinco casos, ao nonce e à identidade dos checkouts. O runner calcula o SHA-256 antes da gravação, relê em modo 0600 e emite o resumo só dos bytes verificados. A negativa de acesso à execução deve preservar os caches e permitir a consulta seguinte do ambiente. O caso 01-03 comprova apenas a omissão de logs em 1.0. A decisão da #85 segue pendente. O artefato parcial não entra no agregador.
+No macOS hospedado, acrescente `--evidence-only` à seleção isolada de SERVICE-0016 para gerar apenas evidência parcial versão 3. Esse artefato vincula as observações aos cinco casos, ao nonce e à identidade dos checkouts. O runner calcula o SHA-256 antes da gravação, relê em modo 0600 e emite o resumo só dos bytes verificados. Esse modo fica reservado à investigação e o artefato parcial fica fora do agregador.
 
 Os relatórios parciais versão 2 de `service-probes.mjs` vinculam os SHAs e hashes do checkout, seed, modo de autenticação, tempo de execução e pendências às observações exatas. O produtor valida os dados antes de escrever e confere os bytes do arquivo 0600 ao reabri-lo sem seguir links. Somente resumos sanitizados saem do runner. Um relatório parcial nunca aprova o gate.
 
@@ -435,7 +435,21 @@ O probe 0013 exige duas novas interrupções em cada redutor, imediatamente apó
 
 No probe 0016 local a árvore do executável pertence ao usuário do teste. O modo hospedado recebe o binário verificado por stdin, instala uma cópia nova pertencente ao root sob `/private/var` e confere os ancestrais, o modo, o hash e a revisão antes da chamada. Só os utilitários do sistema usados no provisionamento rodam com privilégio. A garantia cobre a substituição pelo cliente sem privilégio sob montagens e host confiáveis. O teste não cobre um atacante com privilégios de administrador. A expiração da prévia e a retomada da exportação têm verificações independentes. O contrato 1.0 segue sem extensão de logs.
 
-Na prova privada de #85, o seletor fixa o relatório, o SHA-256, o tamanho, o destino, o ID do comando e a revisão aprovada. O cliente JS submete `diagnostics.export` em `POST /v1/harness/commands` e compara o recibo e o resultado reabertos por HTTP. A primeira resposta é 202 e o reenvio do mesmo comando retorna 200 com o mesmo resultado e um único efeito. O teste exige recusa de revisão vencida, principal alheio e credencial revogada. Os caminhos HTTP existem apenas no servidor de teste. A aprovação vem de uma credencial separada do host. A negociação de logs e a autorização de run continuam pendentes.
+Na prova privada de #85, o seletor fixa o relatório, o SHA-256, o tamanho, o destino, o ID do comando e a revisão aprovada. O cliente JS submete `diagnostics.export` em `POST /v1/harness/commands` e compara o recibo e o resultado reabertos por HTTP. A primeira resposta é 202 e o reenvio do mesmo comando retorna 200 com o mesmo resultado e um único efeito. O teste exige recusa de revisão vencida, principal alheio e credencial revogada. Os caminhos HTTP existem apenas no servidor de teste. A aprovação vem de uma credencial separada do host.
+
+### Validação de SERVICE-0016 no E2
+
+A decisão da #85 aceita o comportamento 1.0 para o caso 01-03. O relatório omite logs e indica `truncated=true` quando eles são solicitados. A prova verifica o limite em bytes, a exclusão de conteúdo fora do contrato e a igualdade entre a prévia aprovada e o arquivo exportado. O wire 1.0 continua fechado. A proposta 1.1 segue para uma etapa futura. Um `run_id` válido continua recebendo 403, e `null` recebe 400. A negativa de run preserva os caches da sessão e permite a consulta seguinte do ambiente.
+
+Para validar o shard de diagnóstico da revisão candidata no macOS hospedado, use os checkouts e pins do E2 e um diretório de saída novo com pai existente.
+
+```sh
+PK_DIAGNOSTICS_IMMUTABLE=1 node Tests/NewHarnessE2E/runner.mjs \
+  --stage E2 --surface service --only-service SERVICE-0016 \
+  --retain-workdir --report-dir "$report_dir"
+```
+
+O artefato de serviço é `diagnostics-service.json`. A auditoria deve conferir os bytes, digest, nonce, identidade e observações antes de aceitar o par `SERVICE-0016/service`. O modo `--evidence-only` continua gerando evidência parcial versão 3. A execução isolada verifica apenas o par selecionado. A validação cumulativa aguarda a execução no CI.
 
 ### Exportação privada de uma sessão de memória
 
@@ -471,4 +485,6 @@ Em #81, JS e Swift são clientes de captura. O recall dos textos publicados usa 
 
 Com `gh workflow run new-harness-e1.yml --ref codex/e2-consolidacao -f same_host=true`, o runner de serviços macOS 26 também executa as interfaces macOS e web com o mesmo checkout. A regressão Linux usa os mesmos pins e confere o rig antes que a instalação substitua dependências Darwin versionadas. Os modos individuais de provider ou probes têm precedência.
 
-A auditoria lê os dois grupos localmente e chama o agregador cumulativo sobre os arquivos originais, sem transportar os traces ou anexos privados entre jobs. Enquanto 0016 estiver parcial, o único resultado incompleto esperado é `gate_passed=false` com `SERVICE-0016/service` ausente. A execução marca essa lacuna com um aviso. Toda outra lacuna, divergência ou falha invalida a auditoria. A aprovação de um job de auditoria não libera o E3.
+A auditoria lê os dois grupos localmente e chama o agregador cumulativo sobre os arquivos originais, sem transportar os traces ou anexos privados entre jobs. A execução anterior aceitava a ausência de `SERVICE-0016/service` como evidência parcial e mantinha `gate_passed=false`. Com o recorte da #85 definido, `same_host=true` deve exigir os 12 de 12 pares cumulativos, incluindo `SERVICE-0016/service`, nos mesmos SHAs e com zero skips. A confirmação depende do relatório do agregador e da revisão do gate.
+
+O job conjunto grava o resultado original do agregador em `nh-inherited-e2/gate.json` com modo 0600 no runner. A linha JSON com `review=E2` conserva a identidade, o SHA-256 desse arquivo, os doze resultados, os dez JUnit conferidos byte a byte e os tamanhos e hashes dos nove logs de contrato, do trace legado e do dump de receipts e eventos. Os arquivos privados ficam no host efêmero até o fim do job. A revisão posterior pelo resumo permite conferir os hashes e os resultados, sem acesso aos anexos brutos. Confira também a regressão Linux na mesma tentativa.

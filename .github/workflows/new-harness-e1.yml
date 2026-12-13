@@ -363,8 +363,13 @@ jobs:
           else
             failed=1
           fi
-          PK_DIAGNOSTICS_IMMUTABLE=1 node Tests/NewHarnessE2E/runner.mjs --stage E2 --surface service \
-            --only-service SERVICE-0016 --evidence-only --retain-workdir --report-dir "$partial/0016" || failed=1
+          if [ "$SCENARIO" = CONTRACT-00 ]; then
+            PK_DIAGNOSTICS_IMMUTABLE=1 node Tests/NewHarnessE2E/runner.mjs --stage E2 --surface service \
+              --only-service SERVICE-0016 --retain-workdir --report-dir "$reports/0016" || failed=1
+          else
+            PK_DIAGNOSTICS_IMMUTABLE=1 node Tests/NewHarnessE2E/runner.mjs --stage E2 --surface service \
+              --only-service SERVICE-0016 --evidence-only --retain-workdir --report-dir "$partial/0016" || failed=1
+          fi
           exit "$failed"
       - name: Exercise Chromium on the service host
         if: inputs.same_host && matrix.scenario == 'CONTRACT-00'
@@ -377,7 +382,7 @@ jobs:
         run: |
           shopt -s nullglob
           node --input-type=module - "$RUNNER_TEMP"/nh-e2-native/e2-*.json "$RUNNER_TEMP"/nh-inherited-e2/e2-*.json "$RUNNER_TEMP"/nh-inherited-e2/*/e2-*.json <<'NODE'
-          import { targetIdentity, auditE2Group, aggregateReportFiles, assertPinnedDependencies } from './Tests/NewHarnessE2E/gate-aggregator.mjs';
+          import { targetIdentity, auditE2Group, assertPinnedDependencies } from './Tests/NewHarnessE2E/gate-aggregator.mjs';
           import { readDependencyPins } from './Tests/NewHarnessE2E/dependency-pins.mjs';
           const { POCKETKERNEL_NH00_ROOT, MIDDLEWAREAUTH_NHTEST_ROOT, GITHUB_SHA, SCENARIO } = process.env;
           const target = await targetIdentity(process.cwd(), POCKETKERNEL_NH00_ROOT, MIDDLEWAREAUTH_NHTEST_ROOT, GITHUB_SHA, 'E2');
@@ -388,16 +393,9 @@ jobs:
             const ui = file => /\/e2-(macos|web)\.json$/.test(file);
             console.log(JSON.stringify(await auditE2Group('service', reports.filter(file => !ui(file)), target)));
             console.log(JSON.stringify(await auditE2Group('ui', reports.filter(ui), target)));
-            // This opt-in audit checks the actual gate refusal while 0016 remains partial.
-            try {
-              const gate = await aggregateReportFiles('E2', reports, target);
-              console.log(JSON.stringify({stage:gate.stage,gate_passed:gate.gate_passed,missing:[]}));
-            } catch (error) {
-              if (error.code !== 'MISSING_PAIRS' || error.missing.length !== 1 ||
-                  error.missing[0] !== 'SERVICE-0016/service') throw error;
-              console.log(JSON.stringify({stage:'E2',gate_passed:false,missing:error.missing}));
-              console.log('::warning::E2 remains incomplete. SERVICE-0016 has partial evidence only.');
-            }
+            const { recordE2Review } = await import('./Tests/NewHarnessE2E/e2-review.mjs');
+            const review = await recordE2Review(reports, target, process.env.RUNNER_TEMP + '/nh-inherited-e2/gate.json');
+            console.log(JSON.stringify({review:'E2', ...review}));
           } else {
             console.log(JSON.stringify(await auditE2Group(group, reports, target)));
           }

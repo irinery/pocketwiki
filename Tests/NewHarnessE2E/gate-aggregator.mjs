@@ -1,3 +1,4 @@
+import { validateDiagnosticsServiceArtifact } from './diagnostics-evidence.mjs';
 import { DEFAULT_FIXTURE_SEED } from '../Harness/runtime/fixture-identities.mjs';
 import { validateMemoryArtifact } from './memory-proof.mjs';
 import { validateProvidersArtifact } from './providers-proof.mjs';
@@ -15,6 +16,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const serviceVerifiers = new Map([
+  ['SERVICE-0016', ['diagnostics_proof_path', validateDiagnosticsServiceArtifact]],
   ['SERVICE-0013', ['memory_proof_path', validateMemoryArtifact]],
   ['SERVICE-0003', ['providers_proof_path', validateProvidersArtifact]],
   ['SERVICE-0005', ['composer_proof_path', validateComposerArtifact]],
@@ -342,7 +344,7 @@ async function verifyArtifacts(reportPath, report, verified) {
         throw new Error('service evidence verifier unavailable: missing artifact binding for ' + result.id);
       }
       const file = path.resolve(reportDirectory, ...relative.split('/'));
-      validate(await readVerifiedServiceProof(file), result, report);
+      validate(await readVerifiedServiceProof(file, {requirePrivate:result.id === 'SERVICE-0016'}), result, report);
       verified.add(result);
     }
     for (const relativePath of result.artifact_paths) {

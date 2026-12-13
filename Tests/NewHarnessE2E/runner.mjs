@@ -3,7 +3,7 @@ import { runProvidersService } from './providers-service.mjs';
 import { runWorkspacesService } from './workspaces-service.mjs';
 import { runPermissionsService } from './permissions-service.mjs';
 import { runComposerService } from './composer-service.mjs';
-import { diagnosticsArtifact, validateDiagnosticsArtifact } from './diagnostics-evidence.mjs';
+import { diagnosticsArtifact, validateDiagnosticsArtifact, diagnosticsServiceArtifact, validateDiagnosticsServiceArtifact } from './diagnostics-evidence.mjs';
 import { currentProbeStep, probe, requireHostedMac } from './service-probes.mjs';
 import { createHash, randomBytes } from 'node:crypto';
 import { validateReplayProof, replayProofSHA256 } from './replay-proof.mjs';
@@ -57,14 +57,17 @@ async function runSelection() {
   const selected = selectedPairs(stageNumber, surface, matrix)
     .filter(({ scenario }) => !args.onlyService || scenario.id === args.onlyService);
   if (!selected.length) throw configError('nenhum cenário selecionado');
-  if (args.evidenceOnly) {
-    if (selected.length !== 1 || selected[0].scenario.id !== 'SERVICE-0016') throw configError('seleção de diagnóstico inválida');
-    return runDiagnosticsEvidence({kernelRoot, middlewareRoot, identity, targetSHA});
+  const needsDiagnostics = selected.some(({scenario}) => scenario.id === 'SERVICE-0016');
+  if (needsDiagnostics) {
+    try {
+      requireHostedMac();
+      if (process.env.PK_DIAGNOSTICS_IMMUTABLE !== '1') throw new Error();
+    } catch {
+      throw configError('SERVICE-0016 exige macOS hospedado com bridge imutável');
+    }
   }
-  if (selected.some(({scenario}) => scenario.id === 'SERVICE-0016')) {
-    throw configError('SERVICE-0016 aguarda decisão de contrato na #85. A evidência isolada não autoriza o gate.');
-  }
-  const unsupported = selected.filter(({ scenario }) => !['CONTRACT-00', 'LEGACY-00', 'SERVICE-0002', 'UI-0002', 'SERVICE-0003', 'SERVICE-0005', 'SERVICE-0006', 'SERVICE-0007', 'SERVICE-0013'].includes(scenario.id));
+  if (args.evidenceOnly && (selected.length !== 1 || !needsDiagnostics)) throw configError('seleção de diagnóstico inválida');
+  const unsupported = selected.filter(({ scenario }) => !['CONTRACT-00', 'LEGACY-00', 'SERVICE-0002', 'UI-0002', 'SERVICE-0003', 'SERVICE-0005', 'SERVICE-0006', 'SERVICE-0007', 'SERVICE-0013', 'SERVICE-0016'].includes(scenario.id));
   if (unsupported.length) throw configError('faltam dependências/handlers dos cenários: ' + unsupported.map(({ scenario }) => scenario.id).join(', '));
 
   if (selected.some(({ scenario }) => scenario.id === 'SERVICE-0013')) await assertMemoryHost();
@@ -75,6 +78,11 @@ async function runSelection() {
 
   await mkdir(reportDir, { recursive: true });
   tempHome = await mkdtemp(path.join(os.tmpdir(), needsProviders ? 'nh-' : 'nh-test-runtime-'));
+  if (args.evidenceOnly) {
+    const result = await runDiagnostics({kernelRoot, middlewareRoot, identity, deadline:Date.now()+180000, partial:true});
+    if (!result.ok) exitCode = 1;
+    return;
+  }
   await mkdir(artifactDir, { recursive: true });
 
   const cases = [];
@@ -87,6 +95,7 @@ async function runSelection() {
       ? await runContract(artifactDir, tempHome, baseSHAs, deadline, targetSHA)
       : id === 'LEGACY-00' ? await runLegacy(pair.surface, artifactDir, tempHome, deadline, targetSHA)
       : id === 'SERVICE-0002' ? await runRuntimeService(artifactDir, tempHome, targetSHA, baseSHAs)
+      : id === 'SERVICE-0016' ? await runDiagnostics({kernelRoot, middlewareRoot, identity, deadline, partial:false})
       : id === 'SERVICE-0013' ? await runMemoryIntegration({ kernelRoot, middlewareRoot, artifactDir, tempHome, identity, deadline })
       : id === 'SERVICE-0003' ? await runProvidersService({ kernelRoot, middlewareRoot, artifactDir, tempHome, identity, deadline })
       : id === 'SERVICE-0005' ? await runComposerService({ root, kernelRoot, artifactDir, tempHome, identity, deadline })
@@ -124,38 +133,43 @@ async function runSelection() {
   for (const result of cases) console.log(result.id + '/' + result.surface + ': ' + result.status);
 }
 
-// Separate evidence collection from the release path. No CaseResult, JUnit
-// or passed row may be synthesized from a partial v1 diagnostics export.
-async function runDiagnosticsEvidence({kernelRoot, middlewareRoot, identity, targetSHA}) {
-  try {
-    requireHostedMac();
-    if (process.env.PK_DIAGNOSTICS_IMMUTABLE !== '1') throw new Error();
-  } catch {
-    throw configError('SERVICE-0016 exige macOS hospedado com bridge imutável');
-  }
+// Both modes run a fresh probe. Only a v1 service proof can bind a case row.
+async function runDiagnostics({kernelRoot, middlewareRoot, identity, deadline, partial}) {
   const nonce = randomBytes(16).toString('hex');
-  tempHome = await mkdtemp(path.join(os.tmpdir(), 'nh-diag-'));
   const start = Date.now();
-  const deadline = start + 180000;
-  let phase;
+  let phase = 'preparação do host';
   try {
-    const {observations} = await probe('SERVICE-0016', await realpath(tempHome), identity, kernelRoot, middlewareRoot, deadline);
-    phase = 'identidade final';
-    assertSameIdentity(identity, await targetIdentity(root, kernelRoot, middlewareRoot, targetSHA, stage));
+    const home = await mkdtemp(path.join(await realpath(tempHome), 'diag-'));
+    phase = undefined;
+    const {observations} = await probe('SERVICE-0016', home, identity, kernelRoot, middlewareRoot, deadline);
+    if (partial) {
+      phase = 'identidade final';
+      assertSameIdentity(identity, await targetIdentity(root, kernelRoot, middlewareRoot, identity.pocketwiki_sha, stage));
+    }
     phase = 'evidência de diagnóstico';
     const elapsed = Date.now() - start;
-    const bytes = diagnosticsArtifact(identity, nonce, elapsed, observations);
+    const encode = partial ? diagnosticsArtifact : diagnosticsServiceArtifact;
+    const bytes = encode(identity, nonce, elapsed, observations);
     const sha256 = createHash('sha256').update(bytes).digest('hex');
-    const file = path.join(await realpath(reportDir), 'service-0016.partial.json');
+    const filename = partial ? 'service-0016.partial.json' : 'diagnostics-service.json';
+    const file = path.join(await realpath(partial ? reportDir : artifactDir), filename);
+    if (Date.now() > deadline) throw new Error();
     await writeFile(file, bytes, {flag:'wx',mode:0o600});
     const verified = await readVerifiedServiceProof(file, {requirePrivate:true});
-    const summary = validateDiagnosticsArtifact(verified, {identity, nonce, sha256});
-    const {case_proofs, observations:obs} = JSON.parse(verified);
+    const relative = path.posix.join(path.basename(artifactDir), filename);
+    const evidence = {diagnostics_nonce:nonce, diagnostics_proof_path:relative, diagnostics_proof_sha256:sha256};
+    if (partial) {
+      console.log(JSON.stringify(validateDiagnosticsArtifact(verified, {identity, nonce, sha256})));
+    } else {
+      validateDiagnosticsServiceArtifact(verified, {id:'SERVICE-0016', surface:'service', status:'passed', ...evidence},
+        {...identity, seed:DEFAULT_FIXTURE_SEED, auth_mode:'host_local'});
+    }
     if (Date.now() > deadline) throw new Error();
-    console.log(JSON.stringify(summary));
+    const proof = JSON.parse(verified);
+    const obs = proof.observations;
     // Emit only the closed, sanitized fields from the bytes just verified.
     console.log(JSON.stringify({
-      scenario:summary.scenario, case_proofs:Object.keys(case_proofs),
+      scenario:'SERVICE-0016', case_proofs:Object.keys(partial ? proof.case_proofs : proof.cases),
       snapshot_query:obs.snapshot_query, v1_isolation:obs.v1_isolation,
       r1_inventory:obs.r1_inventory, export_command:obs.export_command,
       exact_bytes:obs.client_preview.exact_bytes, export_count:obs.client_preview.export_count,
@@ -164,10 +178,15 @@ async function runDiagnosticsEvidence({kernelRoot, middlewareRoot, identity, tar
       immutable_executable:obs.bridge_bootstrap.immutable_executable,
       expiry_checked:obs.export_expiry_boundary_checked
     }));
-    console.log('SERVICE-0016 parcial em ' + elapsed + ' ms, sem aprovação de gate');
+    if (partial) {
+      console.log('SERVICE-0016 parcial em ' + elapsed + ' ms, sem aprovação de gate');
+      return {ok:true};
+    }
+    console.log('SERVICE-0016 protocolo 1.0 em ' + elapsed + ' ms');
+    return {ok:true, artifacts:[relative], evidence};
   } catch {
     console.error('SERVICE-0016 falhou na etapa de ' + (phase ?? currentProbeStep()));
-    exitCode = 1;
+    return {ok:false, artifacts:[]};
   }
 }
 
