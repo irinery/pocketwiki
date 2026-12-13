@@ -5,6 +5,7 @@ import path from 'node:path';
 // The cross-process reader needs just these tracked blobs. Never run an
 // ignored helper or give it the rest of the checkout in its working tree.
 const sources = [
+  'script/provision_immutable_recall_ci.sh',
   'Tests/Harness/memory/capture-materializer.mjs',
   'Tests/Harness/memory/CaptureJournalWorker.swift',
   'Tests/Harness/memory/CaptureJournalWorkerTests.swift',
@@ -51,6 +52,12 @@ export const captureReplayCases = Object.freeze([
   'js/lost_ack', 'js/before_receipt', 'js/reconcile_lost_ack',
   'swift/lost_ack', 'swift/before_receipt', 'swift/reconcile_lost_ack'
 ]);
+export const capturePublicationDenials = Object.freeze([
+  'pending', 'revoked', 'archive_tamper', 'session_tamper', 'ledger_tamper', 'receipt_swapped',
+  'effect_swapped', 'result_swapped', 'command_changed', 'canceled'
+]);
+export const hostedCaptureTests = Object.freeze(['js', 'swift'].map(client =>
+  'TestCaptureProcessReplay/' + client + '/reconcile_lost_ack/published_cross_uid'));
 export const reconcileCases = Object.freeze([
   'pending_journal', 'revoked', 'association_aba', 'stale_generation', 'changed_session', 'missing_ledger', 'canceled_verification'
 ]);
@@ -77,6 +84,13 @@ export const requiredRecallTests = Object.freeze([
   'TestValidatedCaptureOutputsCountsCanonicalBytes',
   'TestCaptureFilesAnchored', ...captureFileCases.map(part => 'TestCaptureFilesAnchored/' + part),
   'TestCaptureProcessReplay', ...captureReplayCases.map(part => 'TestCaptureProcessReplay/' + part),
+  ...['js', 'swift'].map(client => 'TestCaptureProcessReplay/' + client + '/reconcile_lost_ack/committed_recall'),
+  'TestDeliverCommittedCapture', 'TestDeliverCommittedCaptureRefuses',
+  ...capturePublicationDenials.map(name => 'TestDeliverCommittedCaptureRefuses/' + name),
+  'TestDeliverCommittedCaptureFailedHandoff', 'TestDeliverCommittedCaptureFailedHandoff/callback_error',
+  'TestDeliverCommittedCaptureFailedHandoff/canceled_before_commit',
+  'TestPublishedCaptureRejectsMissingAuthority', 'TestPublishedCaptureTreeRejectsUntrustedAncestor',
+  'TestPublishedCaptureTreeRejectsReaderOwnedDirectory',
   'TestCaptureReconcileWriterReservation',
   'TestCaptureReconcileRefuses', ...reconcileCases.map(part => 'TestCaptureReconcileRefuses/' + part),
   ...settlementCases.map(part => 'TestCaptureSettlementRejectsRevokedOrDivergent/' + part),

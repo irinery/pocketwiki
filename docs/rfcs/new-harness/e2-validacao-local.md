@@ -400,3 +400,11 @@ O runner entrega a revisão e o SHA-256 esperados do MiddlewareAuth ao host de t
 O [ensaio de logs estruturados](proposta-diagnostico-logs.md) usa o evento do ledger em memória depois da reconstrução do estado. O contrato 1.0 e os bytes exportados continuam iguais.
 
 As duas execuções continuam parciais. A verificação de cada grupo no Actions conserva os dez pares anteriores e não transforma as observações acima em aprovação da etapa.
+
+### Captura confirmada e leitura por outro UID
+
+O probe 0013 exige que os redutores JS e Swift sobrevivam a duas interrupções. A primeira ocorre após arquivar a intenção, antes do recibo. A segunda perde o ACK após reconciliar o efeito. O processo seguinte reabre o ledger e consulta o recibo. O [contrato privado de recuperação](../../../Tests/Harness/memory/RECOVERY-CONTRACT.md) descreve a transferência ao leitor.
+
+Localmente, a cópia privada de teste permite verificar os bytes e o resultado do recall. O host recusa tratá-la como árvore imutável. Somente o workflow no Mac descartável exige também os dois subtestes `published_cross_uid`, publica os bytes da sessão efetivamente capturada e verifica a recusa de alteração do recibo, troca de conteúdo com mesmo tamanho e mudança de geração. A saída pública contém somente os nomes dos dois clientes que passaram. A prova com duas árvores sintéticas independentes continua cobrindo a separação de projetos.
+
+No probe 0003, o cliente Swift de teste encerra com falha se o stream terminar antes da barreira de prontidão. Após a revogação, o fechamento continua obrigatório. O runner usa uma lista fechada de etapas para distinguir falhas do compilador, da barreira inicial e da revogação sem imprimir dados do processo. Os limites de compilação e execução do cliente permanecem em 20 e 70 segundos.

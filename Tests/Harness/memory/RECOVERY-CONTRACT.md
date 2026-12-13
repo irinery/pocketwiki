@@ -27,3 +27,13 @@ O host reserva comando, recibo, efeito, geração e timestamp antes de criar a i
 | Recibo confirmado e resposta perdida | O reenvio confere o histórico e o journal arquivado. Retorna os mesmos IDs e chaves sem chamar o redutor. O recibo atesta o resultado registrado na época. |
 
 Uma nova credencial nunca restaura uma operação de escrita interrompida. O verificador local de envelope continua sem autoridade. O caminho separado `Stage` não produz um efeito recuperável. Nenhuma rota de produção foi instalada. Os stores independentes continuam recusando journals encontrados na abertura. O teste de interrupção entre arquivos exercita o escritor isolado. A retomada de um lote parcial após perda do processo continua bloqueada.
+
+### Entrega do lote confirmado ao leitor privado
+
+O host pode pedir `DeliverCommittedCapture` com o comando original e o recibo confirmado do primeiro lote. A autoridade de escrita revalida principal, ambiente, projeto, thread e geração, reserva a escrita no SQLite e verifica o efeito concluído, o resultado, o arquivo da intenção, a lista de chaves e os bytes de cada sessão. O redutor é executado para comparação em memória. Essa verificação não reabre a escrita nem refaz a captura.
+
+O callback recebe apenas as sessões canônicas e o vínculo ao efeito. Não pode reentrar nos stores. O valor retido só pode ser usado por `BindPublishedProjectRecall` depois que a transação, a verificação final de autorização e a entrega inteira tiverem sucesso. Erro ou cancelamento deixa o valor inutilizável. O digest interno cobre o escopo, a geração, a identidade do recibo e o inventário ordenado com os bytes completos. O vínculo depende da mesma instância do store. Após reinício, o host precisa conferir de novo o recibo durável e obter uma nova entrega.
+
+O provisionador de teste no macOS publicado pelo GitHub recebe uma única sessão sintética por stdin. O host exige uma árvore separada em APFS, de UID 0, sem ACL estendida e sem arquivos extras em captures. O verificador limita a inspeção a 32 sessões e 2 MiB no total. Cada abertura parte do descritor retido. O leitor precisa de novas concessões de `context.read` para a thread e o projeto. Revogar e recriar a associação invalida o valor anterior mesmo que os IDs sejam iguais.
+
+Esse caminho interno não habilita uma rota. Continuam pendentes a publicação protegida em produção, a exclusão de trocas de montagens e executáveis, a política de novos lotes e a autoridade sobre intenções parciais.

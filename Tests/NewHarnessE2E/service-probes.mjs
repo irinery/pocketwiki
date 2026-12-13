@@ -12,7 +12,7 @@ import { exportGitSnapshot } from './git-snapshot.mjs';
 import { isolatedEnvironment } from './isolated-environment.mjs';
 import { runWithinDeadline } from './deadline-sync.mjs';
 import { goFailureCategory, fitsProviderSocket, checkProviderOutput, verifyGoTests, verifyProviderClients, verifyLostAck } from './probe-go.mjs';
-import { prepareDiagnosticsSources, prepareRecallSources, recallCases, descriptorCases, writeCases, captureCases, captureFileCases, captureReplayCases, reconcileCases, requiredRecallTests } from './kernel-recall-proof.mjs';
+import { prepareDiagnosticsSources, prepareRecallSources, recallCases, descriptorCases, writeCases, captureCases, captureFileCases, captureReplayCases, capturePublicationDenials, hostedCaptureTests, reconcileCases, requiredRecallTests } from './kernel-recall-proof.mjs';
 import { runMemoryProjectionProcessProof } from '../Harness/memory/projection-process-proof.mjs';
 import { runMemoryServiceProof } from './memory-service.mjs';
 import { observeDiagnostics } from './diagnostics-probe.mjs';
@@ -97,7 +97,14 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
       provision.PK_RECALL_IMMUTABLE_ROOT_B = path.join(published, 'b');
       provision.PK_RECALL_IMMUTABLE_OWNER_UID = '0';
       provision.PK_RECALL_IMMUTABLE_READER_GID = String(process.getegid());
-      expected.push('TestImmutableProjectRecallCrossUID');
+      const hostedEnv = { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted',
+        RUNNER_OS: 'macOS', GITHUB_REPOSITORY: 'irinery/pocketwiki' };
+      for (const [key, value] of Object.entries(hostedEnv)) {
+        if (process.env[key] !== value) throw new Error();
+        provision[key] = value;
+      }
+      provision.PK_CAPTURE_CROSS_UID = '1';
+      expected.push('TestImmutableProjectRecallCrossUID', ...hostedCaptureTests);
     }
     step = 'leitura por descritor, gravação e replay com reinício do Kernel';
     await tests({ 'internal/harnessmemory': expected,
@@ -110,6 +117,8 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
       { PK_WIKI_DIR: wiki, PK_CAPTURE_SWIFT: swift, PK_MEMORY_PROJECTION_SWIFT: swiftProjection, ...provision }, ['-tags', 'nhmemory']);
     return { observations: { checks, additional, projection, swift_replay: swiftReplay,
       immutable_cross_uid: published !== undefined,
+      committed_recall: { clients: ['js', 'swift'], confirmed_after_restart: true, exact_sessions: true,
+        publication_denials: capturePublicationDenials, cross_uid: published !== undefined },
       historical_delivery: { separate_user_data: true, question_bound: true, system_unchanged: true, redirects_denied: true,
         single_use: true, destination_bound: true, expires_after_handoff: true, middleware_requires_strict_output: true },
       guarded_projection: { pages: 2, boundary: 2, applied: 2, final_notes: 3, revision: 4,

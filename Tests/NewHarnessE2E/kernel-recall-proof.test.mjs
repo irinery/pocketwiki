@@ -5,7 +5,7 @@ import { mkdtemp, readFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { prepareRecallSources, requiredRecallTests } from './kernel-recall-proof.mjs';
+import { prepareRecallSources, hostedCaptureTests, requiredRecallTests } from './kernel-recall-proof.mjs';
 import { verifyGoTests } from './probe-go.mjs';
 
 test('exports only pinned recall inputs into a fresh directory', async () => {
@@ -15,12 +15,14 @@ test('exports only pinned recall inputs into a fresh directory', async () => {
   const deadline = Date.now() + 10_000;
   await assert.rejects(prepareRecallSources(root, 'HEAD', dest, deadline));
   await prepareRecallSources(root, sha, dest, deadline);
-  assert.deepEqual((await readdir(dest)).sort(), ['Sources', 'Tests', 'src']);
+  assert.deepEqual((await readdir(dest)).sort(), ['Sources', 'Tests', 'script', 'src']);
   assert.deepEqual((await readdir(path.join(dest, 'Tests/Harness/memory'))).sort(), [
     'CaptureJournalWorker.swift', 'CaptureJournalWorkerTests.swift', 'PrivateMemoryProjectionTests.swift', 'ProjectionUniqueJSON.swift',
     'ProjectionWorker.swift', 'capture-materializer.mjs', 'kernel-notes-worker.mjs',
     'kernel-recall-worker.mjs', 'kernel-write-worker.mjs', 'private-json.mjs', 'projection-worker.mjs'
   ]);
+  const publisher = 'script/provision_immutable_recall_ci.sh';
+  assert.deepEqual(await readFile(path.join(dest, publisher)), execFileSync('git', ['show', sha + ':' + publisher], { cwd: root }));
   const swift = 'Sources/PocketWikiMac/Services/Harness/Memory/PrivateMemoryProjection.swift';
   assert.deepEqual(await readFile(path.join(dest, swift)), execFileSync('git', ['show', sha + ':' + swift], { cwd: root }));
   const source = 'src/harness/memory/trusted-session-reader.c';
@@ -30,11 +32,33 @@ test('exports only pinned recall inputs into a fresh directory', async () => {
 
 test('a successful parent without any one of the required guard cases is insufficient', () => {
   const pkg = 'internal/harnessmemory';
-  const tests = requiredRecallTests;
+  const tests = [...requiredRecallTests, ...hostedCaptureTests];
   const results = list => ({ status: 0, stdout: [...list, undefined].map(Test =>
     JSON.stringify({ Action: 'pass', Package: 'github.com/irinery/pocketkernel/' + pkg, Test })).join('\n') });
   verifyGoTests(results(tests), { [pkg]: tests });
   for (const omitted of tests) {
     assert.throws(() => verifyGoTests(results(tests.filter(item => item !== omitted)), { [pkg]: tests }));
   }
+});
+
+test('the publisher refuses local use and invalid selectors before any privileged utility', () => {
+  const script = 'script/provision_immutable_recall_ci.sh';
+  const id = '40000000-0000-4000-8000-000000000001';
+  const invoke = args => {
+    try {
+      execFileSync('/bin/sh', [script, ...args], { env: {}, stdio: 'pipe', timeout: 3000 });
+    } catch (err) {
+      assert.equal(err.status, 2);
+      assert.equal(err.stdout.length, 0);
+      return err.stderr.toString();
+    }
+    assert.fail('unexpected local publication');
+  };
+  for (const args of [[], ['--captured-session', id, id, id]]) {
+    assert.match(invoke(args), /Isolated GitHub-hosted macOS fixture required/);
+  }
+  for (const invalid of ['../root', id + '\n', id + '/path', '-n', id.slice(0, -1) + 'A', '']) {
+    assert.equal(invoke(['--captured-session', id, invalid, id]), '');
+  }
+  assert.equal(invoke(['--captured-session', id]), '');
 });

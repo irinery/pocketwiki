@@ -213,6 +213,37 @@ static int session_name(const char *name) {
     return strchr("12345678", id[14]) && strchr("89ab", id[19]);
 }
 
+/* A committed first batch contains 1..32 sessions. Inspect every file ACL
+ * before binding, without streaming any content to the caller. The host
+ * independently compares the inventory and bytes to its validated receipt. */
+static int check_publication(int captures) {
+    int copy = dup(captures);
+    if (copy < 0) return UNAVAILABLE;
+    DIR *dir = fdopendir(copy);
+    if (!dir) { close(copy); return UNAVAILABLE; }
+    int result = UNAVAILABLE;
+    int count = 0;
+    off_t remaining = 2 * 1024 * 1024;
+    for (;;) {
+        errno = 0;
+        struct dirent *entry = readdir(dir);
+        if (!entry) { if (!errno && count) result = 0; break; }
+        const char *name = entry->d_name;
+        if (!strcmp(name, ".") || !strcmp(name, "..")) continue;
+        struct stat observed, opened, after;
+        if (++count > 32 || !session_name(name) ||
+            fstatat(captures, name, &observed, AT_SYMLINK_NOFOLLOW) ||
+            !immutable_metadata(&observed, 0) || !observed.st_size || observed.st_size > remaining) break;
+        int file = openat(captures, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+        if (file < 0) break;
+        int valid = trusted_stat(file, 0, &opened) && same_stat(&observed, &opened) &&
+            !fstatat(captures, name, &after, AT_SYMLINK_NOFOLLOW) && same_stat(&opened, &after);
+        if (close(file) || !valid) break;
+        remaining -= opened.st_size;
+    }
+    return closedir(dir) ? UNAVAILABLE : result;
+}
+
 static int scan_sessions(int captures) {
     DIR *dir = fdopendir(captures);
     if (!dir) { close(captures); return UNAVAILABLE; }
@@ -292,7 +323,8 @@ int main(int argc, char **argv) {
 #ifdef __APPLE__
     if (immutable && !immutable_ancestry()) return UNAVAILABLE;
 #endif
-    int check = immutable && !strcmp(argv[1], "check-tree");
+    int publication = immutable && !strcmp(argv[1], "check-publication");
+    int check = publication || (immutable && !strcmp(argv[1], "check-tree"));
     int scan = !strcmp(argv[1], "scan");
     if (immutable && !scan && !check) return UNAVAILABLE;
     if (!scan && !check && strcmp(argv[1], "read")) return UNAVAILABLE;
@@ -307,7 +339,7 @@ int main(int argc, char **argv) {
     if (fd < 0) { free(path); free(verify_path); return immutable ? UNAVAILABLE : result; }
     struct stat opened, named, after;
     if (!trusted_stat(fd, directory, &opened) || fstatat(parent, name, &named, AT_SYMLINK_NOFOLLOW) || !same_stat(&opened, &named)) result = UNAVAILABLE;
-    else if (check) result = 0;
+    else if (check) result = publication ? check_publication(fd) : 0;
     else result = scan ? scan_namespace(fd) : read_file(fd, parent, name, &opened, NULL);
     if (result == 0 && (!trusted_stat(fd, directory, &after) || !same_stat(&opened, &after) || fstatat(parent, name, &named, AT_SYMLINK_NOFOLLOW) || !same_stat(&opened, &named))) result = UNAVAILABLE;
     if (result == 0) {
