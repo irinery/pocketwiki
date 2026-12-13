@@ -31,8 +31,9 @@ function validEvent(event, environment) {
     event.entity_type === 'ComponentHealth' && validComponent(event.value) && event.entity_key === JSON.stringify(event.value.component_id);
 }
 const blank = () => ({ revision: 0, seq: 0, components: new Map(), batches: new Map(), ids: new Map(), sequences: new Map(), bytes: 0 });
-function batchInto(state, batch, environment) {
-  if (!keys(batch, ['after_seq', 'scanned_seq', 'events']) || !integer(batch.after_seq) || !integer(batch.scanned_seq) || batch.scanned_seq < batch.after_seq || !Array.isArray(batch.events) || batch.events.length > 100 || batch.scanned_seq - batch.after_seq > 100) throw new Error('invalid batch');
+function batchInto(state, batch, environment, streamEvent) {
+  if (!keys(batch, ['after_seq', 'scanned_seq', 'events']) || !integer(batch.after_seq) || !integer(batch.scanned_seq) || batch.scanned_seq < batch.after_seq || !Array.isArray(batch.events) || batch.events.length > 100 ||
+      (streamEvent ? batch.events.length !== 1 || batch.events[0]?.seq !== batch.scanned_seq : batch.scanned_seq - batch.after_seq > 100)) throw new Error('invalid batch');
   const bytes = size(batch);
   if (bytes > MAX_BYTES) throw new Error('invalid batch');
   const batchKey = `${batch.after_seq}:${batch.scanned_seq}`, digest = canonical(batch);
@@ -42,20 +43,23 @@ function batchInto(state, batch, environment) {
   }
   if (batch.after_seq !== state.seq) throw new Error('batch boundary mismatch');
   if (state.batches.size >= MAX_EVENTS || state.bytes + bytes > MAX_BYTES) throw new Error('replay window exceeded');
+  // Validate the entire change set before mutating state. Appending one
+  // SSE frame must not clone the complete replay window each time.
+  const additions = new Map();
   let previous = batch.after_seq;
   for (const event of batch.events) {
-    if (!validEvent(event, environment) || event.seq <= previous || event.seq > batch.scanned_seq || state.ids.has(event.event_id) || state.sequences.has(event.seq) || state.ids.size >= MAX_EVENTS) throw new Error('invalid event');
+    if (!validEvent(event, environment) || event.seq <= previous || event.seq > batch.scanned_seq || state.ids.has(event.event_id) || state.sequences.has(event.seq) || additions.has(event.event_id) || state.ids.size + additions.size >= MAX_EVENTS) throw new Error('invalid event');
     previous = event.seq;
+    additions.set(event.event_id, clone(event));
+  }
+  for (const event of additions.values()) {
     state.ids.set(event.event_id, event.seq);
     state.sequences.set(event.seq, event.event_id);
-    state.components.set(event.value.component_id, clone(event.value));
+    state.components.set(event.value.component_id, event.value);
   }
   state.seq = batch.scanned_seq;
   state.batches.set(batchKey, digest);
   state.bytes += bytes;
-}
-function copied(state) {
-  return { ...state, components: new Map(state.components), batches: new Map(state.batches), ids: new Map(state.ids), sequences: new Map(state.sequences) };
 }
 export class DiagnosticsProjection {
   #scope; #principal; #environment; #state = blank(); #pending = null;
@@ -91,25 +95,28 @@ export class DiagnosticsProjection {
       p.bytes += size(page); p.cursor = page.next_cursor;
       if (p.cursor === undefined) {
         const next = { ...blank(), revision: p.revision, seq: p.boundary, components: p.components };
-        for (const batch of p.batches) batchInto(next, batch, this.#environment);
+        for (const {batch, streamEvent} of p.batches) batchInto(next, batch, this.#environment, streamEvent);
         this.#state = next; this.#pending = null;
       }
     } catch (err) { this.#pending = null; throw err; }
   }
   applyBatch(batch, scope) {
+    this.#apply(batch, scope, false);
+  }
+  applyStreamEvent(afterSeq, event, scope) {
+    this.#apply({after_seq:afterSeq, scanned_seq:event?.seq, events:[event]}, scope, true);
+  }
+  #apply(batch, scope, streamEvent) {
     this.#check(scope);
-    if (this.#pending) {
-      try {
-        const next = copied(this.#pending.stream);
-        const prior = next.batches.size;
-        batchInto(next, batch, this.#environment);
-        if (next.batches.size !== prior) this.#pending.batches.push(clone(batch));
-        this.#pending.stream = next;
-      } catch (err) { this.#pending = null; throw err; }
-    } else {
-      const next = copied(this.#state);
-      batchInto(next, batch, this.#environment);
-      this.#state = next;
+    if (!this.#pending) {
+      batchInto(this.#state, batch, this.#environment, streamEvent);
+      return;
     }
+    try {
+      const pending = this.#pending;
+      const prior = pending.stream.batches.size;
+      batchInto(pending.stream, batch, this.#environment, streamEvent);
+      if (pending.stream.batches.size !== prior) pending.batches.push({batch:clone(batch), streamEvent});
+    } catch (err) { this.#pending = null; throw err; }
   }
 }

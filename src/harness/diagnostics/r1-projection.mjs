@@ -40,14 +40,22 @@ export class DiagnosticsR1Projection {
     const projection = this.#active();
     if (!batch || Object.getPrototypeOf(batch) !== Object.prototype || Object.keys(batch).sort().join(',') !== 'after_seq,events,scanned_seq' ||
         !Array.isArray(batch.events) || batch.events.length > 100) throw new Error('invalid diagnostics batch');
-    const events = batch.events.map(envelope => {
-      if (!validateAgainst('streamEnvelope', envelope).valid || envelope.module !== 'diagnostics' || envelope.environment_id !== this.#scope.environment_id ||
-          Object.hasOwn(envelope, 'thread_id') || envelope.delivery !== 'inline' || !validateAgainst('diagnosticsModuleEvent', envelope.payload).valid ||
-          envelope.payload.change !== 'upsert' || envelope.payload.entity_key !== JSON.stringify(envelope.payload.value.component_id)) throw new Error('invalid diagnostics event');
-      return { environment_id: envelope.environment_id, event_id: envelope.event_id, seq: envelope.seq,
-        entity_type: envelope.payload.entity_type, entity_key: envelope.payload.entity_key,
-        value: envelope.payload.value, committed_at_ms: envelope.committed_at_ms };
-    });
+    const events = batch.events.map(envelope => this.#event(envelope));
     projection.applyBatch({ after_seq: batch.after_seq, scanned_seq: batch.scanned_seq, events }, scope);
+  }
+  // A filtered stream carries the next visible event, never the number of
+  // unrelated ledger rows scanned between this ID and the previous one.
+  applyStreamEvent(afterSeq, envelope, scope) {
+    this.#active().applyStreamEvent(afterSeq, this.#event(envelope), scope);
+  }
+  #event(envelope) {
+    if (!validateAgainst('streamEnvelope', envelope).valid || envelope.module !== 'diagnostics' ||
+        envelope.environment_id !== this.#scope.environment_id || Object.hasOwn(envelope, 'thread_id') ||
+        envelope.delivery !== 'inline' || !validateAgainst('diagnosticsModuleEvent', envelope.payload).valid ||
+        envelope.payload.change !== 'upsert' ||
+        envelope.payload.entity_key !== JSON.stringify(envelope.payload.value.component_id)) throw new Error('invalid diagnostics event');
+    return { environment_id:envelope.environment_id, event_id:envelope.event_id, seq:envelope.seq,
+      entity_type:envelope.payload.entity_type, entity_key:envelope.payload.entity_key,
+      value:envelope.payload.value, committed_at_ms:envelope.committed_at_ms };
   }
 }

@@ -1,64 +1,10 @@
 import { fileURLToPath } from 'node:url';
 import { DiagnosticsR1Projection } from '../../../src/harness/diagnostics/r1-projection.mjs';
+import { DiagnosticsR1Transport, parseDiagnosticsJSON } from '../../../src/harness/diagnostics/r1-transport.mjs';
 
-const MAX = 4 * 1024 * 1024;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const fail = () => { throw new Error('diagnostics fixture rejected'); };
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-
-// Reject duplicate JSON names at every nesting level before using JSON.parse.
-function parseJSON(text) {
-  let at = 0;
-  const ws = () => { while (/[\x20\t\n\r]/.test(text[at] ?? '\0')) at++; };
-  function str() {
-    const start = at++;
-    while (at < text.length) {
-      if (text[at] === '\\') { at += 2; continue; }
-      if (text[at++] === '"') return JSON.parse(text.slice(start, at));
-    }
-    return fail();
-  }
-  function value(depth = 0) {
-    if (depth > 64) fail();
-    ws();
-    if (text[at] === '{') {
-      at++; ws(); const keys = new Set();
-      if (text[at] === '}') { at++; return; }
-      for (;;) {
-        ws(); if (text[at] !== '"') fail(); const key = str();
-        if (keys.has(key)) fail(); keys.add(key); ws(); if (text[at++] !== ':') fail();
-        value(depth + 1); ws(); if (text[at] === '}') { at++; return; }
-        if (text[at++] !== ',') fail();
-      }
-    }
-    if (text[at] === '[') {
-      at++; ws(); if (text[at] === ']') { at++; return; }
-      for (;;) { value(depth + 1); ws(); if (text[at] === ']') { at++; return; } if (text[at++] !== ',') fail(); }
-    }
-    if (text[at] === '"') { str(); return; }
-    const start = at; while (at < text.length && !/[\x20\t\n\r,\]}]/.test(text[at])) at++;
-    if (at === start) fail();
-  }
-  value(); ws(); if (at !== text.length) fail(); return JSON.parse(text);
-}
-
-async function readBounded(stream, limit, signal) {
-  if (!stream) fail();
-  const reader = stream.getReader(); const chunks = []; let size = 0;
-  const abort = () => { void reader.cancel().catch(() => {}); };
-  signal.addEventListener('abort', abort, { once:true });
-  try {
-    for (;;) {
-      const { value, done } = await reader.read(); signal.throwIfAborted();
-      if (done) break;
-      size += value.byteLength; if (size > limit) { await reader.cancel(); fail(); }
-      chunks.push(value);
-    }
-    const bytes = new Uint8Array(size); let offset = 0;
-    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
-    return new TextDecoder('utf-8', { fatal:true }).decode(bytes);
-  } finally { signal.removeEventListener('abort', abort); reader.releaseLock(); }
-}
 
 export async function runDiagnosticsR1Flow(input, fetchImpl = fetch) {
   const fields = ['base_url','bearer','other_bearer','environment_id','principal_id','other_principal_id'];
@@ -73,58 +19,58 @@ export async function runDiagnosticsR1Flow(input, fetchImpl = fetch) {
   const { bearer, other_bearer: otherBearer } = input;
   const projection = new DiagnosticsR1Projection(scope);
   let freshClient;
-  const request = async (path, token, method = 'GET', expected = 200) => {
-    const response = await fetchImpl(new URL(path, base), { method, redirect:'error', cache:'no-store', signal:controller.signal,
-      headers:{ authorization:`Bearer ${token}`, accept:'application/json' } });
-    if (token === bearer && (response.status === 401 || response.status === 403)) {
-      projection.discard(scope);
-      freshClient?.discard(scope);
-    }
-    if (response.status !== expected) { await response.body?.cancel(); fail(); }
-    if (expected !== 200) { await response.body?.cancel(); return undefined; }
-    if (!/^application\/json(?:\s*;|\s*$)/i.test(response.headers.get('content-type') ?? '')) { await response.body?.cancel(); fail(); }
-    return parseJSON(await readBounded(response.body, MAX, controller.signal));
+  const transport = new DiagnosticsR1Transport({baseURL:base.href,bearer,environmentId:input.environment_id,fetchImpl,
+    onRevoked:() => { projection.discard(scope); freshClient?.discard(scope); }});
+  const foreign = new DiagnosticsR1Transport({baseURL:base.href,bearer:otherBearer,environmentId:input.environment_id,fetchImpl});
+  const post = async path => {
+    const response = await fetchImpl(new URL(path,base),{method:'POST',redirect:'error',cache:'no-store',signal:controller.signal,
+      headers:{authorization:`Bearer ${bearer}`,accept:'application/json'}});
+    if (response.status !== 204) { await response.body?.cancel(); fail(); }
+    await response.body?.cancel();
   };
-  const pagePath = cursor => {
-    const q = new URLSearchParams({module:'diagnostics',page_size:'1'}); if (cursor !== undefined) q.set('cursor',cursor);
-    return `/v1/harness/environments/${input.environment_id}/snapshot?${q}`;
-  };
-  const replayPath = seq => `/__fixture/diagnostics/replay?after_seq=${seq}`;
+  const denied = async promise => { try { await promise; } catch (error) { if (error.status === 403) return; } fail(); };
+  let stream, replay;
   try {
-    const first = await request(pagePath(),bearer);
+    const first = await transport.snapshot({pageSize:1,signal:controller.signal});
     if (first.data?.revision !== 1 || first.data?.as_of_seq !== 2 || !first.data?.next_cursor || first.data.components?.length !== 1) fail();
     projection.begin(first,scope);
     if (!equal(projection.read(scope),{revision:0,seq:0,components:[]})) fail();
-    await request(pagePath(first.data.next_cursor),otherBearer,'GET',403);
-    await request('/__fixture/diagnostics/advance',bearer,'POST',204);
-    const batch = await request(replayPath(first.data.as_of_seq),bearer);
-    if (batch.after_seq !== 2 || batch.scanned_seq !== 4 || batch.events?.length !== 1 || batch.events[0].seq !== 4) fail();
-    projection.applyBatch(batch,scope); projection.applyBatch(batch,scope);
+    await denied(foreign.snapshot({cursor:first.data.next_cursor,pageSize:1,signal:controller.signal}));
+    // Resolve headers before the fixture advances: this is the watcher barrier.
+    stream = await transport.openStream({afterSeq:2,signal:controller.signal});
+    await post('/__fixture/diagnostics/advance');
+    const event = await stream.next();
+    if (event?.seq !== 4) fail();
+    await stream.close(); stream = undefined;
+    projection.applyStreamEvent(first.data.as_of_seq,event,scope);
     if (!equal(projection.read(scope),{revision:0,seq:0,components:[]})) fail();
-    const second = await request(pagePath(first.data.next_cursor),bearer);
+    const second = await transport.snapshot({cursor:first.data.next_cursor,pageSize:1,signal:controller.signal});
     if (second.data?.next_cursor !== undefined || second.data?.components?.length !== 1) fail();
     projection.append(second,first.data.next_cursor,scope);
     const reconstructed = projection.read(scope);
     const expected = [{component_id:'bridge',state:'unavailable',code:'AUTH_INVALID'}, {component_id:'runtime',state:'degraded',code:'DEGRADED'}];
     if (reconstructed.revision !== 1 || reconstructed.seq !== 4 || !equal(reconstructed.components,expected)) fail();
-    projection.applyBatch(batch,scope); if (!equal(projection.read(scope),reconstructed)) fail();
-    const empty = await request(replayPath(4),bearer);
-    if (!equal(empty,{after_seq:4,scanned_seq:4,events:[]})) fail();
-    const fresh = await request(pagePath(),bearer);
+    replay = await transport.openStream({afterSeq:2,signal:controller.signal});
+    const repeated = await replay.next();
+    await replay.close(); replay = undefined;
+    if (!equal(repeated,event)) fail();
+    projection.applyStreamEvent(first.data.as_of_seq,repeated,scope);
+    if (!equal(projection.read(scope),reconstructed)) fail();
+    const fresh = await transport.snapshot({pageSize:1,signal:controller.signal});
     if (fresh.data?.revision !== 3 || fresh.data?.as_of_seq !== 4 || !fresh.data?.next_cursor) fail();
     freshClient = new DiagnosticsR1Projection(scope); freshClient.begin(fresh,scope);
-    const freshSecond = await request(pagePath(fresh.data.next_cursor),bearer);
+    const freshSecond = await transport.snapshot({cursor:fresh.data.next_cursor,pageSize:1,signal:controller.signal});
     freshClient.append(freshSecond,fresh.data.next_cursor,scope);
     const final = freshClient.read(scope);
     if (final.revision !== 3 || final.seq !== 4 || !equal(final.components,reconstructed.components)) fail();
-    await request('/__fixture/diagnostics/revoke',bearer,'POST',204);
-    await request(pagePath(),bearer,'GET',403);
+    await post('/__fixture/diagnostics/revoke');
+    await denied(transport.snapshot({pageSize:1,signal:controller.signal}));
     for (const client of [projection, freshClient]) {
       const forbidden = [
         () => client.read(scope),
         () => client.begin(first,scope),
         () => client.append(second,first.data.next_cursor,scope),
-        () => client.applyBatch(batch,scope),
+        () => client.applyStreamEvent(first.data.as_of_seq,event,scope),
       ];
       for (const operation of forbidden) {
         try { operation(); } catch (error) {
@@ -133,15 +79,15 @@ export async function runDiagnosticsR1Flow(input, fetchImpl = fetch) {
         fail();
       }
     }
-    await request(replayPath(4),bearer,'GET',403);
-  } finally { clearTimeout(timer); }
+    await denied(transport.openStream({afterSeq:4,signal:controller.signal}));
+  } finally { await stream?.close(); await replay?.close(); clearTimeout(timer); }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
     const chunks = []; let size = 0;
     for await (const chunk of process.stdin) { size += chunk.length; if (size > 4096) fail(); chunks.push(chunk); }
-    const input = parseJSON(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)));
+    const input = parseDiagnosticsJSON(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)));
     await runDiagnosticsR1Flow(input);
     process.stdout.write('DIAGNOSTICS_R1_OK\n');
   } catch { process.exitCode = 1; }

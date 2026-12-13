@@ -17,7 +17,7 @@ test('exports only pinned recall inputs into a fresh directory', async () => {
   await prepareRecallSources(root, sha, dest, deadline);
   assert.deepEqual((await readdir(dest)).sort(), ['Sources', 'Tests', 'src']);
   assert.deepEqual((await readdir(path.join(dest, 'Tests/Harness/memory'))).sort(), [
-    'CaptureJournalWorker.swift', 'CaptureJournalWorkerTests.swift', 'capture-materializer.mjs', 'kernel-recall-worker.mjs'
+    'CaptureJournalWorker.swift', 'CaptureJournalWorkerTests.swift', 'capture-materializer.mjs', 'kernel-recall-worker.mjs', 'kernel-write-worker.mjs'
   ]);
   const source = 'src/harness/memory/trusted-session-reader.c';
   assert.deepEqual(await readFile(path.join(dest, source)), execFileSync('git', ['show', sha + ':' + source], { cwd: root }));

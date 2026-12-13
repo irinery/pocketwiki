@@ -11,7 +11,7 @@ import { exportGitSnapshot } from './git-snapshot.mjs';
 import { isolatedEnvironment } from './isolated-environment.mjs';
 import { runWithinDeadline } from './deadline-sync.mjs';
 import { fitsProviderSocket, checkProviderOutput, verifyGoTests, verifyProviderClients, verifyLostAck } from './probe-go.mjs';
-import { prepareDiagnosticsSources, prepareRecallSources, recallCases, descriptorCases, captureCases, captureFileCases, captureReplayCases, reconcileCases, requiredRecallTests } from './kernel-recall-proof.mjs';
+import { prepareDiagnosticsSources, prepareRecallSources, recallCases, descriptorCases, writeCases, captureCases, captureFileCases, captureReplayCases, reconcileCases, requiredRecallTests } from './kernel-recall-proof.mjs';
 import { runMemoryServiceProof } from './memory-service.mjs';
 import { observeDiagnostics } from './diagnostics-probe.mjs';
 
@@ -64,7 +64,7 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
     step = 'leitura por descritor, gravação e replay com reinício do Kernel';
     await tests({ 'internal/harnessmemory': requiredRecallTests },
       { PK_WIKI_DIR: wiki, PK_CAPTURE_SWIFT: swift }, ['-tags', 'nhmemory']);
-    return { observations: { checks, additional, kernel_project_read: recallCases, bound_descriptor: descriptorCases, journal_stage: captureCases,
+    return { observations: { checks, additional, authorized_writes: writeCases, kernel_project_read: recallCases, bound_descriptor: descriptorCases, journal_stage: captureCases,
       capture_files: captureFileCases, committed_replay: captureReplayCases, reconciliation_denials: reconcileCases },
       missing: missing.map(item => item === 'kernel_authorization_and_association' ? 'production_binding_and_capture_authority' : item) };
   }
@@ -122,7 +122,9 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
   const wiki = await prepareDiagnosticsSources(root, identity.pocketwiki_sha, path.join(home, 'wiki'), deadline);
   const observations = await observeDiagnostics({ home, binary, identity, runHost: env =>
     tests({ 'internal/harnessauth': ['TestHealthHostWithPrivateMiddleware', 'TestHealthHostWithPrivateMiddleware/R1Client',
-      'TestHealthHostWithPrivateMiddleware/VersionNegotiation'] },
+      'TestHealthHostWithPrivateMiddleware/VersionNegotiation', 'TestDiagnosticsR1Server'],
+      'internal/harnessdiagnostics':['TestR1GuardedFlush', 'TestR1GuardedFlush/revoked_before_publication',
+        'TestR1GuardedFlush/deadline', 'TestR1GuardedFlush/cancellation'] },
       { ...env, PK_WIKI_DIR: wiki, PK_NODE_BINARY: process.execPath }, ['-tags', 'nhmiddlewareproduction']) });
   step = 'exclusão de campos privados e comparação da prévia com o arquivo aprovado';
   const redaction = await runWithinDeadline(process.execPath, ['Tests/Harness/diagnostics/redaction-worker.mjs',
@@ -131,8 +133,9 @@ export async function probe(scenario, home, identity, kernelRoot, authRoot, dead
       redaction.stdout !== observations.export_hash + '\n') throw new Error();
   return { observations: { ...observations, unsupported_logs_excluded:true, binary_sha256: localDigest, guarded_export: true, byte_limit: true,
       negotiation: { incompatible_status:426, legacy_before:200, legacy_after:200, ledger_unchanged:true },
+      r1_stream: { authenticated_sse:true, watcher_before_mutation:true, replay_deduplicated:true, revoked_stream_closed:true },
       r1_client: { pages: 2, boundary: 2, scanned: 4, applied: 1, foreign_cursor_denied: true, revoked: true } },
-    missing: ['negotiated_log_export', 'public_r1_transport', 'production_provisioning'] };
+    missing: ['negotiated_log_export', 'run_authorization', 'public_registration', 'production_provisioning'] };
 }
 
 async function main() {

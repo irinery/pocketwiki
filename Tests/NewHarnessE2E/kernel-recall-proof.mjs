@@ -10,6 +10,7 @@ const sources = [
   'Tests/Harness/memory/CaptureJournalWorkerTests.swift',
   'Sources/PocketWikiMac/Services/PocketMemoryStore.swift',
   'Tests/Harness/memory/kernel-recall-worker.mjs',
+  'Tests/Harness/memory/kernel-write-worker.mjs',
   'src/harness/memory/service.mjs',
   'src/harness/memory/trusted-session-reader.c',
   'src/harness/memory/trusted-session-reader.mjs',
@@ -45,7 +46,13 @@ const settlementCases = [
   'legacy_stage', 'unsettled_restart', 'cancelled_apply'
 ];
 
+export const writeCases = Object.freeze([
+  'TestMemoryWriteCandidateAuthority', 'TestMemoryWriteCandidateFence', 'TestMemoryWriteCandidateLegacySource',
+  'TestAuthorizedMemoryWriteProcess', 'TestAuthorizedMemoryWriteProcess/legacy', 'TestAuthorizedMemoryWriteProcess/note_cas'
+]);
+
 export const requiredRecallTests = Object.freeze([
+  ...writeCases,
   'TestUniqueCaptureJSON', 'TestValidatedCaptureOutputsCanonicalizesReviewedRecords',
   'TestValidatedCaptureOutputsRejectsChangedTranscript', 'TestValidatedCaptureOutputsRejectsInvalidJournal',
   'TestValidatedCaptureOutputsCountsCanonicalBytes',
@@ -69,7 +76,7 @@ export function prepareDiagnosticsSources(repository, sha, destination, deadline
   return prepareWorker(repository, sha, destination, deadline, [
     'Tests/Harness/diagnostics/r1-owner-flow.mjs', 'Tests/Harness/diagnostics/redaction-worker.mjs',
     'src/harness/diagnostics/service.mjs',
-    'src/harness/diagnostics/r1-projection.mjs', 'src/harness/diagnostics/projection.mjs',
+    'src/harness/diagnostics/r1-transport.mjs', 'src/harness/diagnostics/r1-projection.mjs', 'src/harness/diagnostics/projection.mjs',
     'src/harness/contracts/validate.mjs', 'src/harness/contracts/harness-v1.schema.json'
   ]);
 }

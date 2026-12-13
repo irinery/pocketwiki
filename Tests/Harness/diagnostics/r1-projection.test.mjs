@@ -62,3 +62,24 @@ test('descarte da sessão bloqueia leitura, páginas e replay de forma irrevers�
   assert.deepEqual(replacement.read(next).components,[runtime]);
   assert.throws(() => p.read(next),{message:'diagnostics session discarded'});
 });
+
+test('um único evento SSE filtrado pode vir após mais de uma varredura sem expor o cursor interno', () => {
+  const scope = auth(), p = new DiagnosticsR1Projection(scope);
+  p.begin(page([bridge], {next_cursor:cursor}), scope);
+  const delayed = {...event(), seq:1009};
+  p.applyStreamEvent(8, delayed, scope);
+  p.applyStreamEvent(8, delayed, scope);
+  assert.equal(p.read(scope).seq, 0);
+  p.append(page([runtime]), cursor, scope);
+  assert.equal(p.read(scope).seq, 1009);
+  assert.equal(p.read(scope).components[1].state, 'degraded');
+  p.applyStreamEvent(8, delayed, scope);
+  const before = p.read(scope);
+  assert.throws(() => p.applyStreamEvent(9, delayed, scope));
+  assert.throws(() => p.applyStreamEvent(8, {...delayed, event_id:snap}, scope));
+  assert.throws(() => p.applyStreamEvent(1009, {...delayed, seq:1010}, scope));
+  assert.throws(() => p.applyBatch({after_seq:1009,scanned_seq:1110,events:[]}, scope));
+  assert.deepEqual(p.read(scope), before);
+  p.discard(scope);
+  assert.throws(() => p.applyStreamEvent(8, delayed, scope), /session discarded/);
+});

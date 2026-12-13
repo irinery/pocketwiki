@@ -84,3 +84,15 @@ test('cursor opaco do Kernel e combinações válidas de estado e código', () =
   assert.throws(() => p.begin(page([], { next_cursor: opaque }), auth));
   assert.throws(() => p.applyBatch({ after_seq: 8, scanned_seq: 109, events: [] }, auth));
 });
+
+test('lote com segundo evento inválido não consome a sequência nem o ID do primeiro', () => {
+  const auth = scope(), projection = new DiagnosticsProjection(auth);
+  projection.begin(page([runtime]),auth);
+  const before = projection.read(auth);
+  for (const bad of [{...event(),seq:11}, {...event(),seq:11,event_id:cursor,entity_key:'"bridge"'}]) {
+    assert.throws(() => projection.applyBatch({...batch(),events:[event(),bad]},auth));
+    assert.deepEqual(projection.read(auth),before);
+  }
+  projection.applyBatch(batch(),auth);
+  assert.equal(projection.read(auth).seq,12);
+});

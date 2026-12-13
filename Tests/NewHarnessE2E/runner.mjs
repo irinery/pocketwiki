@@ -125,7 +125,7 @@ function parseArgs(values) {
     if (values[i] === '--stage') parsed.stage = values[++i];
     else if (values[i] === '--surface') parsed.surface = values[++i];
     else if (values[i] === '--only-service') {
-      if (parsed.onlyService || !['SERVICE-0003', 'SERVICE-0005', 'SERVICE-0006', 'SERVICE-0007'].includes(values[++i])) throw configError('serviço isolado indisponível');
+      if (parsed.onlyService || !['SERVICE-0002', 'SERVICE-0003', 'SERVICE-0005', 'SERVICE-0006', 'SERVICE-0007'].includes(values[++i])) throw configError('serviço isolado indisponível');
       parsed.onlyService = values[i];
     }
     else if (values[i] === '--report-dir') parsed.reportDir = values[++i];

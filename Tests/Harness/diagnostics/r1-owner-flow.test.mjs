@@ -9,15 +9,20 @@ const ready={component_id:'runtime',state:'ready',code:'OK'};
 const degraded={component_id:'runtime',state:'degraded',code:'DEGRADED'};
 const snap='44444444-4444-4444-8444-444444444444';
 const event={protocol_major:1,event_id:'55555555-5555-4555-8555-555555555555',environment_id:environment,seq:4,committed_at_ms:1,module:'diagnostics',delivery:'inline',payload:{entity_type:'ComponentHealth',entity_key:'"runtime"',change:'upsert',value:degraded}};
-const json = body => new Response(JSON.stringify(body),{status:200,headers:{'content-type':'application/json'}});
+const json = body => new Response(JSON.stringify(body),{status:200,headers:{'content-type':'application/json','cache-control':'no-store'}});
 function fixture(options={}) {
-  let advanced=false,revoked=false;
+  let advanced=false,revoked=false;const watchers=new Set();
+  const frame = () => `id: 4\ndata: ${JSON.stringify(options.badEvent ?? event)}\n\n`;
   return async (url,request) => {
     if (request.headers.authorization === `Bearer ${input.other_bearer}` || revoked) return new Response(null,{status:403});
-    if (url.pathname.endsWith('/advance')) {advanced=true;return new Response(null,{status:204});}
+    if (url.pathname.endsWith('/advance')) {advanced=true;for(const c of watchers)c.enqueue(new TextEncoder().encode(frame()));return new Response(null,{status:204});}
     if (url.pathname.endsWith('/revoke')) {revoked=true;return new Response(null,{status:204});}
-    if (url.pathname.endsWith('/replay')) return json(url.searchParams.get('after_seq')==='4' ? {after_seq:4,scanned_seq:4,events:[]} : {after_seq:2,scanned_seq:4,events:[options.badEvent ?? event]});
-    if (options.duplicateJSON) return new Response('{"module":"diagnostics","module":"diagnostics"}',{headers:{'content-type':'application/json'}});
+    if (url.pathname.includes('/streams/')) {
+      let owner;
+      const stream=new ReadableStream({start(c){owner=c;watchers.add(c);c.enqueue(new TextEncoder().encode(': ready\n\n'));if(advanced)c.enqueue(new TextEncoder().encode(frame()));},cancel(){watchers.delete(owner);}});
+      return new Response(stream,{headers:{'content-type':'text/event-stream','cache-control':'no-store'}});
+    }
+    if (options.duplicateJSON) return new Response('{"module":"diagnostics","module":"diagnostics"}',{headers:{'content-type':'application/json','cache-control':'no-store'}});
     const cursor=url.searchParams.get('cursor');
     const current = cursor === 'old' ? false : advanced;
     return json({module:'diagnostics',data:{snapshot_id:snap,revision:current?3:1,as_of_seq:current?4:2,components:[cursor ? (current?degraded:ready) : bridge],...(cursor?{}:{next_cursor:advanced?'new':'old'})}});
@@ -30,7 +35,7 @@ test('cursor de outro principal preserva a sessão até a negativa da própria c
     const response = await fetchFixture(url,request);
     requests.push({
       other:request.headers.authorization === `Bearer ${input.other_bearer}`,
-      replay:url.pathname.endsWith('/replay'),
+      replay:url.pathname.includes('/streams/'),
       status:response.status,
     });
     return response;
