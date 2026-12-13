@@ -104,6 +104,7 @@
 		E699A63D046B2BB3FCB78AE8 /* LMStudioClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = C153B111C050A997B80D2D65 /* LMStudioClient.swift */; };
 		EAE1C037466BBAA2D2C095F2 /* MiddlewareAuthClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D6B8687885F76B4C8B58380 /* MiddlewareAuthClient.swift */; };
 		EB0699EE84E4661B93E34801 /* CanonicalUpdateButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E342F1110E61B4BBE195AF5 /* CanonicalUpdateButton.swift */; };
+		EB868F5A53653AADB9C695C8 /* PrivateMemoryProjection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8FD2D2E83AFD10AA20C67913 /* PrivateMemoryProjection.swift */; };
 		ED1A45EF5AA9CA65B42C4C8D /* PortableConversationStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 931A1DA5A58A715E4343B401 /* PortableConversationStore.swift */; };
 		EFD38D9E881FF1D35C039CE7 /* Legacy00UITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86A4939F8425ABAA2E3AF924 /* Legacy00UITests.swift */; };
 		F25BA5BEE47ED2C599A25B38 /* ComposerSelectionFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72E3E3E7B3650F4254848B64 /* ComposerSelectionFlow.swift */; };
@@ -197,6 +198,7 @@
 		8B3D56E63C9B8C025838488D /* WikiPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WikiPage.swift; sourceTree = "<group>"; };
 		8F58FEB66ED63758D9B7F138 /* HarnessOperationRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HarnessOperationRegistry.swift; sourceTree = "<group>"; };
 		8F653433637887AD5A68837B /* WikiSidebarExplorer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WikiSidebarExplorer.swift; sourceTree = "<group>"; };
+		8FD2D2E83AFD10AA20C67913 /* PrivateMemoryProjection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivateMemoryProjection.swift; sourceTree = "<group>"; };
 		8FE0BA2F3F0791C914723D4C /* ExcalidrawEditorResourceResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExcalidrawEditorResourceResolver.swift; sourceTree = "<group>"; };
 		8FE236346ADF206BDE557245 /* PocketWikiIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PocketWikiIcon.swift; sourceTree = "<group>"; };
 		931A1DA5A58A715E4343B401 /* PortableConversationStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PortableConversationStore.swift; sourceTree = "<group>"; };
@@ -323,6 +325,7 @@
 			isa = PBXGroup;
 			children = (
 				B947FDD1E59CDCFDCDE5022B /* PocketMemoryHarnessService.swift */,
+				8FD2D2E83AFD10AA20C67913 /* PrivateMemoryProjection.swift */,
 			);
 			path = Memory;
 			sourceTree = "<group>";
@@ -705,6 +708,7 @@
 				3F13CA529C9A67C6E30A6682 /* PocketWikiSolutionIngestion.swift in Sources */,
 				3F6FFAB6F19E72E2EE888F45 /* PocketWikiTheme.swift in Sources */,
 				ED1A45EF5AA9CA65B42C4C8D /* PortableConversationStore.swift in Sources */,
+				EB868F5A53653AADB9C695C8 /* PrivateMemoryProjection.swift in Sources */,
 				096FD4FA969466DD68586CEE /* ProviderProjection.swift in Sources */,
 				6541BBF68A64A8D7FB34F4A1 /* ProviderStreamFirst.swift in Sources */,
 				E548DE261078204DE424F507 /* ReaderView.swift in Sources */,
